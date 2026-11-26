@@ -51,7 +51,7 @@
 
 5. Run `/model` and select one of the enabled `otari` models.
 
-6. Send a prompt normally. Pi needs no Otari-specific slash command. When you select an Otari model, Pi's status area shows `Otari → <model-id>`. After the first response, the same status line also shows the instance and model Otari routed to.
+6. Send a prompt normally. Pi needs no Otari-specific slash command. When you select an Otari model, Pi's status area shows `Otari → <model-id>`. After the first response, the extension exports one status key per routing component.
 
 Pi sends requests for the selected provider to `${OTARI_BASE_URL}/chat/completions`, which is `https://api.otari.ai/api/v1/chat/completions` for hosted Otari. Local Pi tools continue to run according to your Pi configuration.
 
@@ -136,9 +136,19 @@ When Otari reports no cost, Pi keeps its catalog estimate. Otari reports no cost
 
 The extension does not look up failed or abandoned streams afterwards. It makes no extra request.
 
-Every successful Chat Completions response also carries `Otari-Provider`, `Otari-Model`, `Otari-Fallback`, and `Otari-Attempt-Count`. The extension reads them and sets a second status key, `pi-otari-route`, showing `via <provider>/<model>`. A routing policy or alias keeps its own name in the model line, so this is where you see which instance and model answered. When a backup served the request, the text adds `· fallback`. It adds `after <n> attempts` when Otari reports more than one candidate. The extension clears the key when you select a different model.
+Every successful Chat Completions response also carries `Otari-Provider`, `Otari-Model`, `Otari-Fallback`, and `Otari-Attempt-Count`. The extension exports each value in its own status key. A footer can pick the keys it shows.
 
-Both features are always on. They read data the response already carries and add no requests to Otari. Status keys follow Pi's footer configuration, so a custom footer can hide either one.
+| Key | Value |
+| --- | --- |
+| `pi-otari-provider` | Provider instance name, such as `deepinfra`. |
+| `pi-otari-model` | Model sent to that instance. |
+| `pi-otari-fallback` | `true` when a backup served the request. |
+| `pi-otari-attempts` | Attempt count when Otari sent more than one candidate. |
+| `pi-otari-route` | Provider name alone, for footers that read the original key. |
+
+The extension clears a key when Otari does not report that component, or when you select a different model.
+
+Both features are always on. They read data the response already carries and add no requests to Otari. Status keys follow Pi's footer configuration, so a custom footer can show only the keys it wants.
 
 ## Web search and web fetch
 
@@ -256,7 +266,7 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **401/403:** Otari rejected the key used for discovery. Run `/login otari` with a valid replacement key, or set `OTARI_API_KEY` and restart Pi; then confirm workspace access. One possible cause is a stale key saved with `/login otari`, which takes precedence over `OTARI_API_KEY`; run `/logout otari` to fall back to the environment variable. The cached model list stays in place until the key is fixed.
 - **Unknown model:** the selected provider or model is not enabled in your Otari workspace. Enable it in Otari, refresh the provider, or select a different Otari model in Pi.
 - **Cost still looks like an estimate:** the response carried no `usage.cost_usd`. Check that the gateway is recent enough to report inline cost, that the model has a price, and that the stream completed. The extension does not look up a failed or interrupted stream afterwards.
-- **No `via …` status:** the gateway sent no `Otari-Provider` header. Older gateways and responses the gateway itself refused do not carry the served-by headers. Only successful Chat Completions responses do.
+- **No routed-provider status:** the gateway sent no `Otari-Provider` header. Older gateways and responses the gateway itself refused do not carry the served-by headers. Only successful Chat Completions responses do.
 - **“Otari refused its web search tool: …”:** the gateway rejected the `otari_web_search` declaration, so the request was retried without it and web search is paused until the next model refresh. The quoted reason is the gateway's own: configure a search backend (a `web_search_provider` key or `web_search_url`) or enable web search for the workspace in Otari. Set `OTARI_WEB_SEARCH=off` to stop declaring the tool.
 - **“Otari refused its web fetch tool: …”:** the same, for the `otari_web_fetch` declaration. Enable fetch on the deployment (`web_fetch_enabled`) or allow it for the workspace in Otari, or set `OTARI_WEB_FETCH=off` to stop declaring the tool.
 - **“Otari (at …) does not list …”:** that selector is not in the model list Otari returned for the configured URL. Its provider or model was disabled, or the model moved to another provider prefix, as with hosted Otari's retired `mzai:` prefix. Select a current model in `/model`; if the selector comes from `OTARI_MODELS`, update or remove it there.

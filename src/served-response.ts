@@ -17,8 +17,20 @@ export interface ServedBy {
   attempts?: number;
 }
 
-/** Status keys sort together, so the route sits beside the model line. */
-export const ROUTE_STATUS_KEY = "pi-otari-route";
+/**
+ * One footer field per served-by component, so a footer can pick what it
+ * shows. `pi-otari-route` stays for existing footer configs and carries the
+ * provider alone, without a prefix or a joined model name.
+ */
+export const SERVED_STATUS_KEYS = [
+  "pi-otari-provider",
+  "pi-otari-model",
+  "pi-otari-fallback",
+  "pi-otari-attempts",
+  "pi-otari-route",
+] as const;
+
+export type ServedStatusKey = (typeof SERVED_STATUS_KEYS)[number];
 
 /** The served-by headers, or undefined when the response has none. */
 export function readServedBy(headers: Headers): ServedBy | undefined {
@@ -34,17 +46,23 @@ export function readServedBy(headers: Headers): ServedBy | undefined {
   };
 }
 
-/** `via openai/gpt-5-mini`, plus a fallback note when a backup served it. */
-export function formatServedBy(servedBy: ServedBy): string {
-  const target = servedBy.model
-    ? `${servedBy.provider}/${servedBy.model}`
-    : servedBy.provider;
-  if (!servedBy.fallback) return `via ${target}`;
-  const attempts =
-    servedBy.attempts && servedBy.attempts > 1
-      ? ` after ${servedBy.attempts} attempts`
-      : "";
-  return `via ${target} · fallback${attempts}`;
+/**
+ * Raw values, one per status key. A component absent from the response clears
+ * its field, so a footer shows only the components the gateway reported.
+ */
+export function servedByStatuses(
+  servedBy: ServedBy,
+): Record<ServedStatusKey, string | undefined> {
+  return {
+    "pi-otari-provider": servedBy.provider,
+    "pi-otari-model": servedBy.model,
+    "pi-otari-fallback": servedBy.fallback ? "true" : undefined,
+    "pi-otari-attempts":
+      servedBy.attempts && servedBy.attempts > 1
+        ? String(servedBy.attempts)
+        : undefined,
+    "pi-otari-route": servedBy.provider,
+  };
 }
 
 /**

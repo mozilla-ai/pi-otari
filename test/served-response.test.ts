@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  formatServedBy,
   observeServedResponses,
   parseCostUsd,
   readServedBy,
+  servedByStatuses,
 } from "../src/served-response.js";
 
 const CHAT_URL = "https://api.otari.ai/api/v1/chat/completions";
@@ -94,38 +94,48 @@ describe("readServedBy", () => {
   });
 });
 
-describe("formatServedBy", () => {
-  it("names the provider and model", () => {
+describe("servedByStatuses", () => {
+  it("returns each component in its own field, without a prefix", () => {
     expect(
-      formatServedBy({
-        provider: "openai",
-        model: "gpt-5-mini",
+      servedByStatuses({
+        provider: "deepinfra",
+        model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
         fallback: false,
+        attempts: 1,
       }),
-    ).toBe("via openai/gpt-5-mini");
+    ).toEqual({
+      "pi-otari-provider": "deepinfra",
+      "pi-otari-model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "pi-otari-fallback": undefined,
+      "pi-otari-attempts": undefined,
+      "pi-otari-route": "deepinfra",
+    });
   });
 
-  it("names only the provider when Otari left the model out", () => {
-    expect(formatServedBy({ provider: "azure-eu", fallback: false })).toBe(
-      "via azure-eu",
+  it("clears fields Otari did not report", () => {
+    expect(servedByStatuses({ provider: "azure-eu", fallback: false })).toEqual(
+      {
+        "pi-otari-provider": "azure-eu",
+        "pi-otari-model": undefined,
+        "pi-otari-fallback": undefined,
+        "pi-otari-attempts": undefined,
+        "pi-otari-route": "azure-eu",
+      },
     );
   });
 
-  it("marks a fallback and how many candidates were tried", () => {
+  it("reports a fallback and the attempt count only when they matter", () => {
     expect(
-      formatServedBy({
+      servedByStatuses({
         provider: "azure-eu",
         model: "claude-haiku-4-5",
         fallback: true,
         attempts: 3,
       }),
-    ).toBe("via azure-eu/claude-haiku-4-5 · fallback after 3 attempts");
-  });
-
-  it("marks a fallback without a count when only one candidate was sent", () => {
-    expect(
-      formatServedBy({ provider: "openai", fallback: true, attempts: 1 }),
-    ).toBe("via openai · fallback");
+    ).toMatchObject({
+      "pi-otari-fallback": "true",
+      "pi-otari-attempts": "3",
+    });
   });
 });
 

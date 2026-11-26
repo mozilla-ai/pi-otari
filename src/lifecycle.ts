@@ -1,8 +1,8 @@
 import type { GatewayToolState } from "./gateway-tools.js";
 import {
-  formatServedBy,
-  ROUTE_STATUS_KEY,
+  SERVED_STATUS_KEYS,
   type ServedBy,
+  servedByStatuses,
 } from "./served-response.js";
 import {
   type Catalog,
@@ -88,12 +88,12 @@ export function createLifecycle(
 
   const updateRoute = () => {
     if (!shown) return;
-    shown.ctx.ui.setStatus(
-      ROUTE_STATUS_KEY,
+    const fields =
       shown.provider === "otari" && servedBy
-        ? formatServedBy(servedBy)
-        : undefined,
-    );
+        ? servedByStatuses(servedBy)
+        : undefined;
+    for (const key of SERVED_STATUS_KEYS)
+      shown.ctx.ui.setStatus(key, fields?.[key]);
   };
   const updateStatus = () => {
     if (!shown) return;

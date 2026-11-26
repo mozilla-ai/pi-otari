@@ -315,7 +315,7 @@ describe("lifecycle UI", () => {
     );
   });
 
-  it("shows the routed provider on a separate status key", async () => {
+  it("exports each served-by component in its own status key", async () => {
     const { handlers, ui } = harness({
       models: [],
       diagnostics: [],
@@ -326,16 +326,35 @@ describe("lifecycle UI", () => {
       { model: { provider: "otari", id: "coding-policy" } },
       ctx,
     );
-    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari-provider",
+      undefined,
+    );
     ui.showServedBy({
-      provider: "openai",
-      model: "gpt-5-mini",
+      provider: "deepinfra",
+      model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
       fallback: false,
       attempts: 1,
     });
-    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari-provider",
+      "deepinfra",
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari-model",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari-fallback",
+      undefined,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari-attempts",
+      undefined,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
       "pi-otari-route",
-      "via openai/gpt-5-mini",
+      "deepinfra",
     );
     expect(ctx.ui.setStatus).toHaveBeenCalledWith(
       "pi-otari",
@@ -343,7 +362,7 @@ describe("lifecycle UI", () => {
     );
   });
 
-  it("names the fallback candidate and clears the key for a non-Otari model", async () => {
+  it("exports a fallback and clears every key for a non-Otari model", async () => {
     const { handlers, ui } = harness({
       models: [],
       diagnostics: [],
@@ -360,32 +379,33 @@ describe("lifecycle UI", () => {
       fallback: true,
       attempts: 3,
     });
-    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
-      "pi-otari-route",
-      "via azure-eu/claude-haiku-4-5 · fallback after 3 attempts",
-    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-fallback", "true");
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-attempts", "3");
     await handlers.get("model_select")?.(
       { model: { provider: "openai", id: "gpt" } },
       ctx,
     );
-    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
-    // The old route does not come back when an Otari model is selected again.
-    await handlers.get("model_select")?.(
-      { model: { provider: "otari", id: "coding-policy" } },
-      ctx,
-    );
-    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
+    for (const key of [
+      "pi-otari-provider",
+      "pi-otari-model",
+      "pi-otari-fallback",
+      "pi-otari-attempts",
+      "pi-otari-route",
+    ])
+      expect(ctx.ui.setStatus).toHaveBeenCalledWith(key, undefined);
   });
 
-  it("keeps the route on a repeated turn but clears it for another Otari model", async () => {
+  it("keeps the fields on a repeated turn but clears them for another Otari model", async () => {
     const { handlers, ui } = harness({
       models: [],
       diagnostics: [],
       discoverySource: "none",
     });
     const ctx = context();
-    const routeCalls = () =>
-      ctx.ui.setStatus.mock.calls.filter(([key]) => key === "pi-otari-route");
+    const providerCalls = () =>
+      ctx.ui.setStatus.mock.calls.filter(
+        ([key]) => key === "pi-otari-provider",
+      );
     const select = handlers.get("model_select");
     await select?.({ model: { provider: "otari", id: "coding-policy" } }, ctx);
     ui.showServedBy({
@@ -394,12 +414,9 @@ describe("lifecycle UI", () => {
       fallback: false,
     });
     await select?.({ model: { provider: "otari", id: "coding-policy" } }, ctx);
-    expect(routeCalls().at(-1)).toEqual([
-      "pi-otari-route",
-      "via openai/gpt-5-mini",
-    ]);
+    expect(providerCalls().at(-1)).toEqual(["pi-otari-provider", "openai"]);
     await select?.({ model: { provider: "otari", id: "other-policy" } }, ctx);
-    expect(routeCalls().at(-1)).toEqual(["pi-otari-route", undefined]);
+    expect(providerCalls().at(-1)).toEqual(["pi-otari-provider", undefined]);
   });
 
   it("judges no selection before discovery has answered", async () => {
