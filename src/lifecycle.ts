@@ -69,6 +69,11 @@ export interface LifecycleCore extends LifecycleUI {
     ctx: LifecycleContext,
     hasCredential: () => boolean | Promise<boolean>,
   ): Promise<void>;
+  /**
+   * A response finished from the physical model of this provider. Drop the
+   * route when it was not Otari, since a virtual model can retarget.
+   */
+  dispatched(provider: string): void;
 }
 
 export function createLifecycle(
@@ -88,10 +93,9 @@ export function createLifecycle(
 
   const updateRoute = () => {
     if (!shown) return;
-    const fields =
-      shown.provider === "otari" && servedBy
-        ? servedByStatuses(servedBy)
-        : undefined;
+    // `servedBy` is only set by an Otari response. It does not depend on the
+    // selected model, which a virtual model (an alias) makes another provider.
+    const fields = servedBy ? servedByStatuses(servedBy) : undefined;
     for (const key of SERVED_STATUS_KEYS)
       shown.ctx.ui.setStatus(key, fields?.[key]);
   };
@@ -112,8 +116,8 @@ export function createLifecycle(
   const show = (ctx: LifecycleContext, model: SelectedModel) => {
     ui = ctx.hasUI ? ctx.ui : undefined;
     // The last route belongs to the model that was selected when it arrived.
-    // A different model, even another Otari one, has not been served yet.
-    if (model?.provider !== "otari" || model.id !== shown?.id)
+    // A different selection, even another Otari one, has not been served yet.
+    if (model?.provider !== shown?.provider || model?.id !== shown?.id)
       servedBy = undefined;
     if (ui && pending) {
       for (const diagnostic of pending)
@@ -192,6 +196,11 @@ export function createLifecycle(
     },
     recheckModel() {
       if (shown) warnIfStale(shown.ctx, shown);
+    },
+    dispatched(provider) {
+      if (provider === "otari" || !servedBy) return;
+      servedBy = undefined;
+      updateRoute();
     },
   };
 }

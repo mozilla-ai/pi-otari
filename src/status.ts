@@ -31,6 +31,13 @@ export function registerLifecycleUI(
     lifecycle.selectModel(ctx, event.model);
   });
 
+  // Assistant messages name the physical model, so an alias that routes to
+  // Otari keeps its route and one that routes elsewhere drops it.
+  pi.on("message_end", (event) => {
+    if (event.message.role === "assistant")
+      lifecycle.dispatched(event.message.provider);
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     await lifecycle.startSession(ctx, () => isOtariConfigured(ctx));
   });

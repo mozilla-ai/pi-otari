@@ -419,6 +419,76 @@ describe("lifecycle UI", () => {
     expect(providerCalls().at(-1)).toEqual(["pi-otari-provider", undefined]);
   });
 
+  it("keeps the route for a virtual model that dispatches to Otari", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    const providerCalls = () =>
+      ctx.ui.setStatus.mock.calls.filter(
+        ([key]) => key === "pi-otari-provider",
+      );
+    await handlers.get("model_select")?.(
+      { model: { provider: "alias", id: "fast" } },
+      ctx,
+    );
+    ui.showServedBy({ provider: "deepinfra", fallback: false });
+    expect(providerCalls().at(-1)).toEqual(["pi-otari-provider", "deepinfra"]);
+    // The finished message names the physical model that answered.
+    await handlers.get("message_end")?.(
+      { message: { role: "assistant", provider: "otari" } },
+      ctx,
+    );
+    expect(providerCalls().at(-1)).toEqual(["pi-otari-provider", "deepinfra"]);
+    // The selection line still describes only a physical Otari selection.
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari", undefined);
+    expect(ctx.ui.setStatus).not.toHaveBeenCalledWith(
+      "pi-otari",
+      expect.any(String),
+    );
+  });
+
+  it("drops the route when the virtual model dispatches elsewhere", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "alias", id: "fast" } },
+      ctx,
+    );
+    ui.showServedBy({ provider: "deepinfra", fallback: false });
+    await handlers.get("message_end")?.(
+      { message: { role: "assistant", provider: "openai" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+      "pi-otari-route",
+      undefined,
+    );
+  });
+
+  it("ignores non-assistant messages for the route", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "alias", id: "fast" } },
+      ctx,
+    );
+    ui.showServedBy({ provider: "deepinfra", fallback: false });
+    ctx.ui.setStatus.mockClear();
+    await handlers.get("message_end")?.({ message: { role: "user" } }, ctx);
+    expect(ctx.ui.setStatus).not.toHaveBeenCalled();
+  });
+
   it("judges no selection before discovery has answered", async () => {
     const { handlers } = harness({
       config,
