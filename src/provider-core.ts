@@ -6,6 +6,7 @@ import {
   wrapFetchWithGatewayTools,
 } from "./gateway-tools.js";
 import { selectorsToModels } from "./model-mapper.js";
+import type { ServedBy } from "./served-response.js";
 import {
   type Catalog,
   describeStale,
@@ -25,6 +26,8 @@ export interface ProviderDependencies {
    * ones the config enables.
    */
   gatewayTools?: readonly GatewayToolState[];
+  /** Receives the instance and model that served each successful request. */
+  onServedBy?: (servedBy: ServedBy) => void;
 }
 
 /**

@@ -1,5 +1,10 @@
 import type { GatewayToolState } from "./gateway-tools.js";
 import {
+  formatServedBy,
+  ROUTE_STATUS_KEY,
+  type ServedBy,
+} from "./served-response.js";
+import {
   type Catalog,
   describeStale,
   isStale,
@@ -35,6 +40,8 @@ export interface LifecycleUI {
    * arrive between session events (a tools probe or refusal).
    */
   refreshStatus(): void;
+  /** Show the instance and model that served the last Otari request. */
+  showServedBy(servedBy: ServedBy): void;
   /**
    * Check the last shown model against the catalog again, for a catalog
    * that fills after the session started.
@@ -77,7 +84,17 @@ export function createLifecycle(
     | { ctx: LifecycleContext; provider?: string; id?: string }
     | undefined;
   let warned: string | undefined;
+  let servedBy: ServedBy | undefined;
 
+  const updateRoute = () => {
+    if (!shown) return;
+    shown.ctx.ui.setStatus(
+      ROUTE_STATUS_KEY,
+      shown.provider === "otari" && servedBy
+        ? formatServedBy(servedBy)
+        : undefined,
+    );
+  };
   const updateStatus = () => {
     if (!shown) return;
     const { ctx, provider, id } = shown;
@@ -85,6 +102,8 @@ export function createLifecycle(
       .filter((state) => state.offered)
       .map((state) => ` · ${state.tool.label}`)
       .join("");
+    // Draw the route first, so the model line stays the last status written.
+    updateRoute();
     ctx.ui.setStatus(
       "pi-otari",
       provider === "otari" && id ? `Otari → ${id}${offered}` : undefined,
@@ -92,6 +111,10 @@ export function createLifecycle(
   };
   const show = (ctx: LifecycleContext, model: SelectedModel) => {
     ui = ctx.hasUI ? ctx.ui : undefined;
+    // The last route belongs to the model that was selected when it arrived.
+    // A different model, even another Otari one, has not been served yet.
+    if (model?.provider !== "otari" || model.id !== shown?.id)
+      servedBy = undefined;
     if (ui && pending) {
       for (const diagnostic of pending)
         ui.notify(diagnostic.message, diagnostic.level);
@@ -163,6 +186,10 @@ export function createLifecycle(
       else pending?.push(diagnostic);
     },
     refreshStatus: updateStatus,
+    showServedBy(route) {
+      servedBy = route;
+      updateRoute();
+    },
     recheckModel() {
       if (shown) warnIfStale(shown.ctx, shown);
     },

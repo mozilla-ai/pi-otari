@@ -5,6 +5,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it, vi } from "vitest";
+import type { ServedBy } from "../src/served-response.js";
 import {
   createStreamOtari,
   explainGatewayError,
@@ -138,11 +139,16 @@ function delegateThatFetches(): OtariDelegateStream {
   };
 }
 
-async function runStream(fetcher: typeof fetch) {
+async function runStream(
+  fetcher: typeof fetch,
+  onServedBy: (servedBy: ServedBy) => void,
+) {
   const events = [];
   const stream = createStreamOtari(
     new Set(["test-model"]),
     delegateThatFetches(),
+    undefined,
+    onServedBy,
   )(
     // SAFETY: the delegate ignores the model and transcript, so only the
     // declared types matter here.
@@ -185,34 +191,43 @@ describe("withSettledCost", () => {
   });
 });
 
-describe("createStreamOtari settled cost", () => {
+describe("createStreamOtari settled cost and served-by", () => {
   const sse = (usage: string) =>
     `data: {"choices":[{"index":0,"delta":{"content":"done"}}]}\n\n` +
     `data: {"choices":[],"usage":${usage}}\n\n` +
     "data: [DONE]\n\n";
 
-  it("applies Otari's cost to the done message", async () => {
+  it("applies Otari's cost to the done message and reports the routed provider", async () => {
+    const onServedBy = vi.fn();
     const fetcher = otariResponse(
       sse(
         '{"prompt_tokens":1000,"completion_tokens":1000,"cost_usd":"0.123456"}',
       ),
     );
-    const events = await runStream(fetcher);
+    const events = await runStream(fetcher, onServedBy);
     const done = events.at(-1);
     expect(done?.type).toBe("done");
     if (done?.type !== "done") throw new Error("Expected a done event");
     expect(done.message.usage.cost.total).toBe(0.123456);
     expect(done.message.usage.cost.totalFromProvider).toBe(true);
+    expect(onServedBy).toHaveBeenCalledWith({
+      provider: "azure-eu",
+      model: "gpt-5-mini",
+      fallback: true,
+      attempts: 2,
+    });
   });
 
   it("keeps Pi's estimate when Otari reports no cost", async () => {
+    const onServedBy = vi.fn();
     const fetcher = otariResponse(
       sse('{"prompt_tokens":1000,"completion_tokens":1000}'),
     );
-    const events = await runStream(fetcher);
+    const events = await runStream(fetcher, onServedBy);
     const done = events.at(-1);
     if (done?.type !== "done") throw new Error("Expected a done event");
     expect(done.message.usage.cost.total).toBe(ESTIMATE);
     expect(done.message.usage.cost.totalFromProvider).toBeUndefined();
+    expect(onServedBy).toHaveBeenCalledTimes(1);
   });
 });

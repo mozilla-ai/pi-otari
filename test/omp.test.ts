@@ -31,6 +31,7 @@ function modelsResponse(ids: string[]) {
 function registerProvider(
   overrides: Partial<OtariConfig> = {},
   fetcher: typeof fetch = vi.fn(async () => modelsResponse(["openai:gpt-5"])),
+  onServedBy?: (servedBy: { provider: string }) => void,
 ) {
   const registerProvider = vi.fn();
   const pi = { registerProvider } as unknown as ExtensionAPI;
@@ -38,6 +39,7 @@ function registerProvider(
   const provider = registerOtariProvider(pi, { ...config, ...overrides }, [], {
     catalog,
     fetch: fetcher,
+    onServedBy,
   });
   const providerConfig = registerProvider.mock.calls[0][1] as ProviderConfig;
   return { provider, providerConfig, catalog, fetcher };
@@ -72,6 +74,46 @@ describe("omp provider", () => {
     const [model, , options] = streamSimple.mock.calls[0];
     expect(model.api).toBe("openai-completions");
     expect(options.apiKey).toBe("stored-key");
+  });
+
+  it("reads the served-by headers on the omp request path", async () => {
+    const onServedBy = vi.fn();
+    const fetcher = vi.fn(
+      async () =>
+        new Response("", {
+          headers: { "otari-provider": "azure-eu", "otari-fallback": "true" },
+        }),
+    );
+    const { providerConfig } = registerProvider({}, fetcher, onServedBy);
+    streamSimple.mockImplementation((_model, _context, options) => {
+      let done = false;
+      const iterator = {
+        async next() {
+          if (done) return { done: true as const, value: undefined };
+          done = true;
+          const response = await options.fetch(
+            "https://api.otari.ai/api/v1/chat/completions",
+            { method: "POST" },
+          );
+          await response.text();
+          return { done: true as const, value: undefined };
+        },
+        [Symbol.asyncIterator]() {
+          return iterator;
+        },
+      };
+      return iterator;
+    });
+    const stream = providerConfig.streamSimple?.(
+      { id: "openai:gpt-5" } as never,
+      { messages: [] } as never,
+      { apiKey: "stored-key", fetch: fetcher } as never,
+    );
+    for await (const _event of stream ?? []) void _event;
+    expect(onServedBy).toHaveBeenCalledWith({
+      provider: "azure-eu",
+      fallback: true,
+    });
   });
 
   it("seeds an empty catalog from Otari when omp skips discovery", async () => {

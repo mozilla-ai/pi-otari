@@ -104,6 +104,7 @@ export function createOtariExtension(
     registerOtariProvider(pi, config, [], {
       fetch: dependencies.fetch ?? fetch,
       onDiagnostic: (diagnostic) => ui.reportDiagnostic(diagnostic),
+      onServedBy: (servedBy) => ui.showServedBy(servedBy),
       catalog,
       gatewayTools,
     });

@@ -315,6 +315,93 @@ describe("lifecycle UI", () => {
     );
   });
 
+  it("shows the routed provider on a separate status key", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "otari", id: "coding-policy" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
+    ui.showServedBy({
+      provider: "openai",
+      model: "gpt-5-mini",
+      fallback: false,
+      attempts: 1,
+    });
+    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+      "pi-otari-route",
+      "via openai/gpt-5-mini",
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith(
+      "pi-otari",
+      "Otari → coding-policy",
+    );
+  });
+
+  it("names the fallback candidate and clears the key for a non-Otari model", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "otari", id: "coding-policy" } },
+      ctx,
+    );
+    ui.showServedBy({
+      provider: "azure-eu",
+      model: "claude-haiku-4-5",
+      fallback: true,
+      attempts: 3,
+    });
+    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+      "pi-otari-route",
+      "via azure-eu/claude-haiku-4-5 · fallback after 3 attempts",
+    );
+    await handlers.get("model_select")?.(
+      { model: { provider: "openai", id: "gpt" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
+    // The old route does not come back when an Otari model is selected again.
+    await handlers.get("model_select")?.(
+      { model: { provider: "otari", id: "coding-policy" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-otari-route", undefined);
+  });
+
+  it("keeps the route on a repeated turn but clears it for another Otari model", async () => {
+    const { handlers, ui } = harness({
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    const routeCalls = () =>
+      ctx.ui.setStatus.mock.calls.filter(([key]) => key === "pi-otari-route");
+    const select = handlers.get("model_select");
+    await select?.({ model: { provider: "otari", id: "coding-policy" } }, ctx);
+    ui.showServedBy({
+      provider: "openai",
+      model: "gpt-5-mini",
+      fallback: false,
+    });
+    await select?.({ model: { provider: "otari", id: "coding-policy" } }, ctx);
+    expect(routeCalls().at(-1)).toEqual([
+      "pi-otari-route",
+      "via openai/gpt-5-mini",
+    ]);
+    await select?.({ model: { provider: "otari", id: "other-policy" } }, ctx);
+    expect(routeCalls().at(-1)).toEqual(["pi-otari-route", undefined]);
+  });
+
   it("judges no selection before discovery has answered", async () => {
     const { handlers } = harness({
       config,

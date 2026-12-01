@@ -7,7 +7,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
-import { observeServedResponses } from "./served-response.js";
+import { observeServedResponses, type ServedBy } from "./served-response.js";
 import {
   type Catalog,
   describeStale,
@@ -131,13 +131,14 @@ export type OtariDelegateStream = (
  * request; the provider uses it to declare Otari's gateway-run tools.
  *
  * Every request's response is also read for what the host's client drops:
- * Otari's settled cost, which replaces the catalog estimate on the finished
- * message.
+ * the served-by headers, passed to `onServedBy`, and Otari's settled cost,
+ * which replaces the catalog estimate on the finished message.
  */
 export function createStreamOtari(
   catalog: Catalog,
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
+  onServedBy?: (servedBy: ServedBy) => void,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -152,6 +153,7 @@ export function createStreamOtari(
     const streamOptions: SimpleStreamOptions = {
       ...options,
       fetch: observeServedResponses(wrapFetch ? wrapFetch(inner) : inner, {
+        onServedBy,
         onCost: (costUsd) => {
           settledCost = costUsd;
         },
