@@ -52,6 +52,7 @@ export default function otariExtension(pi: ExtensionAPI): void {
     catalog,
     gatewayTools,
     onDiagnostic: (diagnostic) => ui.reportDiagnostic(diagnostic),
+    onServedBy: (servedBy) => ui.showServedBy(servedBy),
   });
   state = { ...state, config };
   // Sessions served from omp's model cache never run discovery; fill the

@@ -1,5 +1,10 @@
 import type { GatewayToolState } from "./gateway-tools.js";
 import {
+  SERVED_STATUS_KEYS,
+  type ServedBy,
+  servedByStatuses,
+} from "./served-response.js";
+import {
   type Catalog,
   describeStale,
   isStale,
@@ -35,6 +40,8 @@ export interface LifecycleUI {
    * arrive between session events (a tools probe or refusal).
    */
   refreshStatus(): void;
+  /** Show the instance and model that served the last Otari request. */
+  showServedBy(servedBy: ServedBy): void;
   /**
    * Check the last shown model against the catalog again, for a catalog
    * that fills after the session started.
@@ -62,6 +69,11 @@ export interface LifecycleCore extends LifecycleUI {
     ctx: LifecycleContext,
     hasCredential: () => boolean | Promise<boolean>,
   ): Promise<void>;
+  /**
+   * A response finished from the physical model of this provider. Drop the
+   * route when it was not Otari, since a virtual model can retarget.
+   */
+  dispatched(provider: string): void;
 }
 
 export function createLifecycle(
@@ -77,7 +89,16 @@ export function createLifecycle(
     | { ctx: LifecycleContext; provider?: string; id?: string }
     | undefined;
   let warned: string | undefined;
+  let servedBy: ServedBy | undefined;
 
+  const updateRoute = () => {
+    if (!shown) return;
+    // `servedBy` is only set by an Otari response. It does not depend on the
+    // selected model, which a virtual model (an alias) makes another provider.
+    const fields = servedBy ? servedByStatuses(servedBy) : undefined;
+    for (const key of SERVED_STATUS_KEYS)
+      shown.ctx.ui.setStatus(key, fields?.[key]);
+  };
   const updateStatus = () => {
     if (!shown) return;
     const { ctx, provider, id } = shown;
@@ -85,6 +106,8 @@ export function createLifecycle(
       .filter((state) => state.offered)
       .map((state) => ` · ${state.tool.label}`)
       .join("");
+    // Draw the route first, so the model line stays the last status written.
+    updateRoute();
     ctx.ui.setStatus(
       "pi-otari",
       provider === "otari" && id ? `Otari → ${id}${offered}` : undefined,
@@ -92,6 +115,10 @@ export function createLifecycle(
   };
   const show = (ctx: LifecycleContext, model: SelectedModel) => {
     ui = ctx.hasUI ? ctx.ui : undefined;
+    // The last route belongs to the model that was selected when it arrived.
+    // A different selection, even another Otari one, has not been served yet.
+    if (model?.provider !== shown?.provider || model?.id !== shown?.id)
+      servedBy = undefined;
     if (ui && pending) {
       for (const diagnostic of pending)
         ui.notify(diagnostic.message, diagnostic.level);
@@ -163,8 +190,17 @@ export function createLifecycle(
       else pending?.push(diagnostic);
     },
     refreshStatus: updateStatus,
+    showServedBy(route) {
+      servedBy = route;
+      updateRoute();
+    },
     recheckModel() {
       if (shown) warnIfStale(shown.ctx, shown);
+    },
+    dispatched(provider) {
+      if (provider === "otari" || !servedBy) return;
+      servedBy = undefined;
+      updateRoute();
     },
   };
 }

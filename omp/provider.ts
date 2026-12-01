@@ -38,6 +38,8 @@ const API_KEY_ENV = "OTARI_API_KEY";
  * policy from the model's compat config (see toOmpModel).
  */
 type OmpStreamArgs = Parameters<typeof streamSimple>;
+// SAFETY: omp's Model and SimpleStreamOptions differ from Pi's only in their
+// declared types; the wrapper passes both through to omp's own stream.
 const ompOpenAICompletions = ((
   model: OmpStreamArgs[0],
   context: OmpStreamArgs[1],
@@ -95,10 +97,14 @@ export function registerOtariProvider(
     // matching Pi's precedence.
     apiKey: API_KEY_ENV,
     api: OTARI_API,
+    // SAFETY: the wrapper only forwards model, context and options to omp's
+    // own stream and adds a fetch option; the two hosts' stream types differ
+    // in their declarations but agree on those values at runtime.
     streamSimple: createStreamOtari(
       core.catalog,
       ompOpenAICompletions,
       core.wrapFetch,
+      dependencies.onServedBy,
     ) as unknown as NonNullable<ProviderConfig["streamSimple"]>,
     oauth: {
       name: "Otari",
