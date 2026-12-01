@@ -1,7 +1,16 @@
-import { describe, expect, it } from "vitest";
 import {
+  type AssistantMessage,
+  createAssistantMessageEventStream,
+  type Model,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai/compat";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createStreamOtari,
   explainGatewayError,
+  type OtariDelegateStream,
   withConversationId,
+  withSettledCost,
 } from "../src/stream-otari.js";
 
 describe("explainGatewayError", () => {
@@ -77,5 +86,133 @@ describe("withConversationId", () => {
     const options = { headers: { a: "b" } };
     expect(withConversationId(options)).toBe(options);
     expect(withConversationId(undefined)).toBeUndefined();
+  });
+});
+
+const ESTIMATE = 0.018;
+const CHAT_URL = "https://api.otari.ai/api/v1/chat/completions";
+
+function assistantMessage(): AssistantMessage {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text: "done" }],
+    api: "openai-completions",
+    provider: "otari",
+    model: "test-model",
+    usage: {
+      input: 1000,
+      output: 1000,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2000,
+      cost: {
+        input: 0.003,
+        output: 0.015,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: ESTIMATE,
+      },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  };
+}
+
+/** A delegate that performs the request, then answers with a catalog estimate. */
+function delegateThatFetches(): OtariDelegateStream {
+  return (_model, _context, options) => {
+    const stream = createAssistantMessageEventStream();
+    void (async () => {
+      const response = await (options?.fetch ?? fetch)(CHAT_URL, {
+        method: "POST",
+      });
+      await response.text();
+      stream.push({
+        type: "done",
+        reason: "stop",
+        message: assistantMessage(),
+      });
+      stream.end();
+    })();
+    return stream;
+  };
+}
+
+async function runStream(fetcher: typeof fetch) {
+  const events = [];
+  const stream = createStreamOtari(
+    new Set(["test-model"]),
+    delegateThatFetches(),
+  )(
+    // SAFETY: the delegate ignores the model and transcript, so only the
+    // declared types matter here.
+    {} as Model<"openai-completions">,
+    {} as TranscriptContext,
+    { fetch: fetcher },
+  );
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+function otariResponse(body: string): typeof fetch {
+  return vi.fn(
+    async () =>
+      new Response(body, {
+        headers: {
+          "content-type": "text/event-stream",
+          "otari-provider": "azure-eu",
+          "otari-model": "gpt-5-mini",
+          "otari-fallback": "true",
+          "otari-attempt-count": "2",
+        },
+      }),
+  );
+}
+
+describe("withSettledCost", () => {
+  it("replaces only the total and marks it as provider-reported", () => {
+    const result = withSettledCost(assistantMessage(), 0.123456);
+    expect(result.usage.cost).toEqual({
+      input: 0.003,
+      output: 0.015,
+      cacheRead: 0,
+      cacheWrite: 0,
+      total: 0.123456,
+      totalFromProvider: true,
+    });
+    expect(result.usage.input).toBe(1000);
+    expect(result.usage.cost.total).not.toBe(ESTIMATE);
+  });
+});
+
+describe("createStreamOtari settled cost", () => {
+  const sse = (usage: string) =>
+    `data: {"choices":[{"index":0,"delta":{"content":"done"}}]}\n\n` +
+    `data: {"choices":[],"usage":${usage}}\n\n` +
+    "data: [DONE]\n\n";
+
+  it("applies Otari's cost to the done message", async () => {
+    const fetcher = otariResponse(
+      sse(
+        '{"prompt_tokens":1000,"completion_tokens":1000,"cost_usd":"0.123456"}',
+      ),
+    );
+    const events = await runStream(fetcher);
+    const done = events.at(-1);
+    expect(done?.type).toBe("done");
+    if (done?.type !== "done") throw new Error("Expected a done event");
+    expect(done.message.usage.cost.total).toBe(0.123456);
+    expect(done.message.usage.cost.totalFromProvider).toBe(true);
+  });
+
+  it("keeps Pi's estimate when Otari reports no cost", async () => {
+    const fetcher = otariResponse(
+      sse('{"prompt_tokens":1000,"completion_tokens":1000}'),
+    );
+    const events = await runStream(fetcher);
+    const done = events.at(-1);
+    if (done?.type !== "done") throw new Error("Expected a done event");
+    expect(done.message.usage.cost.total).toBe(ESTIMATE);
+    expect(done.message.usage.cost.totalFromProvider).toBeUndefined();
   });
 });

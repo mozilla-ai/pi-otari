@@ -28,8 +28,12 @@ async function body(
   >;
 }
 
-function sse(response: ServerResponse, chunks: unknown[]): void {
-  response.writeHead(200, { "content-type": "text/event-stream" });
+function sse(
+  response: ServerResponse,
+  chunks: unknown[],
+  headers: Record<string, string> = {},
+): void {
+  response.writeHead(200, { "content-type": "text/event-stream", ...headers });
   for (const chunk of chunks)
     response.write(`data: ${JSON.stringify(chunk)}\n\n`);
   response.end("data: [DONE]\n\n");
@@ -322,6 +326,101 @@ describe("Pi–Otari integration", () => {
       // in one trace.
       expect(conversationIds).toEqual([session.sessionId, session.sessionId]);
       expect(session.state.messages.at(-1)?.role).toBe("assistant");
+    } finally {
+      session.dispose();
+      server.close();
+      await once(server, "close");
+    }
+  });
+
+  it("reports Otari's settled cost instead of Pi's catalog estimate", async () => {
+    const server = createServer(async (request, response) => {
+      if (request.method === "GET" && request.url === "/api/v1/models") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            data: [
+              {
+                id: "test-model",
+                pricing: {
+                  input_price_per_million: 3,
+                  output_price_per_million: 15,
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (
+        request.method === "POST" &&
+        request.url === "/api/v1/chat/completions"
+      ) {
+        await body(request);
+        sse(
+          response,
+          [
+            toolChunk({ role: "assistant", content: "done" }),
+            toolChunk({}, "stop"),
+            // Otari's terminal usage-only chunk, with the settled cost.
+            {
+              id: "chatcmpl-test",
+              choices: [],
+              usage: {
+                prompt_tokens: 1000,
+                completion_tokens: 1000,
+                cost_usd: "0.123456",
+                pricing_source: "organization",
+              },
+            },
+          ],
+          {
+            "otari-provider": "azure-eu",
+            "otari-model": "gpt-5-mini",
+            "otari-fallback": "true",
+            "otari-attempt-count": "2",
+          },
+        );
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Expected TCP server");
+
+    vi.stubEnv("OTARI_API_KEY", "tk_integration");
+    vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
+    const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-integration-"));
+    const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
+    const resourceLoader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      extensionFactories: [createOtariExtension()],
+    });
+    await resourceLoader.reload();
+    const { session } = await createAgentSession({
+      cwd,
+      agentDir,
+      resourceLoader,
+      sessionManager: SessionManager.inMemory(cwd),
+    });
+    try {
+      await session.modelRuntime.refresh({ allowNetwork: true });
+      const model = session.modelRuntime.getModel("otari", "test-model");
+      expect(model).toBeDefined();
+      if (!model) throw new Error("Expected Otari model");
+      await session.setModel(model);
+      await session.prompt("Reply with done.");
+      const answer = session.state.messages.at(-1);
+      expect(answer?.role).toBe("assistant");
+      if (!answer || !("usage" in answer) || !answer.usage)
+        throw new Error("Expected an assistant message with usage");
+      // The catalog rates would give 1000*3/1e6 + 1000*15/1e6 = 0.018.
+      expect(answer.usage.cost.total).toBe(0.123456);
+      expect(answer.usage.cost.totalFromProvider).toBe(true);
     } finally {
       session.dispose();
       server.close();

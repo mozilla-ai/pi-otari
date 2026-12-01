@@ -7,6 +7,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
+import { observeServedResponses } from "./served-response.js";
 import {
   type Catalog,
   describeStale,
@@ -97,6 +98,24 @@ export function withConversationId(
   };
 }
 
+/**
+ * Replace the catalog estimate with the cost Otari settled the request at.
+ * Otari reports one figure, gateway tool charges included, so it becomes the
+ * total; the per-kind fields stay the catalog estimate Pi documents them as.
+ */
+export function withSettledCost(
+  message: AssistantMessage,
+  costUsd: number,
+): AssistantMessage {
+  return {
+    ...message,
+    usage: {
+      ...message.usage,
+      cost: { ...message.usage.cost, total: costUsd, totalFromProvider: true },
+    },
+  };
+}
+
 /** The host's OpenAI-compatible stream that Otari requests are sent through. */
 export type OtariDelegateStream = (
   model: Model<"openai-completions">,
@@ -110,6 +129,10 @@ export type OtariDelegateStream = (
  *
  * `wrapFetch`, when given, decorates the fetch the delegate uses for each
  * request; the provider uses it to declare Otari's gateway-run tools.
+ *
+ * Every request's response is also read for what the host's client drops:
+ * Otari's settled cost, which replaces the catalog estimate on the finished
+ * message.
  */
 export function createStreamOtari(
   catalog: Catalog,
@@ -123,9 +146,17 @@ export function createStreamOtari(
   ) {
     const stream = createAssistantMessageEventStream();
     const openAIModel = model as Model<"openai-completions">;
-    const streamOptions: SimpleStreamOptions | undefined = wrapFetch
-      ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
-      : options;
+    // Per request, so a cost is only ever applied to its own message.
+    let settledCost: number | undefined;
+    const inner = options?.fetch ?? fetch;
+    const streamOptions: SimpleStreamOptions = {
+      ...options,
+      fetch: observeServedResponses(wrapFetch ? wrapFetch(inner) : inner, {
+        onCost: (costUsd) => {
+          settledCost = costUsd;
+        },
+      }),
+    };
 
     (async () => {
       try {
@@ -135,6 +166,13 @@ export function createStreamOtari(
           withConversationId(streamOptions),
         );
         for await (const event of attempt) {
+          if (event.type === "done" && settledCost !== undefined) {
+            stream.push({
+              ...event,
+              message: withSettledCost(event.message, settledCost),
+            });
+            continue;
+          }
           if (event.type !== "error") {
             stream.push(event);
             continue;
