@@ -9,6 +9,7 @@ import {
   createProviderCore,
   type ProviderDependencies,
 } from "../src/provider-core.js";
+import { parseStoredKey } from "../src/stored-key.js";
 import {
   createStreamOtari,
   type OtariDelegateStream,
@@ -86,8 +87,10 @@ export function registerOtariProvider(
   dependencies: ProviderDependencies = {},
 ): OmpOtariProvider {
   const core = createProviderCore(config, models, dependencies);
-  const credential = (apiKey: string | undefined) =>
-    apiKey && apiKey !== API_KEY_ENV ? apiKey : config.token;
+  // omp's region login stores `{ token, baseUrl }`, and a key only works in the
+  // region that minted it, so discovery follows the stored deployment.
+  const stored = (apiKey: string | undefined) =>
+    parseStoredKey(apiKey && apiKey !== API_KEY_ENV ? apiKey : config.token);
   pi.registerProvider("otari", {
     baseUrl: config.baseUrl,
     // Environment variable name, not a literal key. Because oauth is set, a
@@ -114,11 +117,16 @@ export function registerOtariProvider(
       },
     },
     models: core.staticModels.map(toOmpModel),
-    fetchDynamicModels: async (apiKey) =>
-      (await core.discover(credential(apiKey))).map(toOmpModel),
+    fetchDynamicModels: async (apiKey) => {
+      const key = stored(apiKey);
+      return (await core.discover(key?.token, key?.baseUrl)).map(toOmpModel);
+    },
   });
 
   return {
-    seedCatalog: (apiKey) => core.seedCatalog(credential(apiKey)),
+    seedCatalog: (apiKey) => {
+      const key = stored(apiKey);
+      return core.seedCatalog(key?.token, key?.baseUrl);
+    },
   };
 }

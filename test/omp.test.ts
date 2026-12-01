@@ -82,6 +82,58 @@ describe("omp provider", () => {
     expect(headers.get("authorization")).toBe("Bearer key");
   });
 
+  it("discovers against the region a stored credential names", async () => {
+    const fetcher: typeof fetch = vi.fn(async () =>
+      modelsResponse(["openai:gpt-5"]),
+    );
+    const { providerConfig } = registerProvider({}, fetcher);
+    const stored = JSON.stringify({
+      token: "otk_v1_eu_secret",
+      baseUrl: "https://eu.api.otari.ai/api/v1/",
+    });
+
+    await providerConfig.fetchDynamicModels?.(stored);
+
+    const [url, init] = vi.mocked(fetcher).mock.calls[0];
+    expect(String(url)).toBe("https://eu.api.otari.ai/api/v1/models");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer otk_v1_eu_secret",
+    );
+  });
+
+  it("seeds the catalog from the region a stored credential names", async () => {
+    const fetcher: typeof fetch = vi.fn(async () =>
+      modelsResponse(["openai:gpt-5"]),
+    );
+    const { provider, catalog } = registerProvider({}, fetcher);
+    const stored = JSON.stringify({
+      token: "otk_v1_eu_secret",
+      baseUrl: "https://eu.api.otari.ai/api/v1",
+    });
+
+    await provider.seedCatalog(stored);
+
+    expect([...catalog]).toEqual(["openai:gpt-5"]);
+    const [url, init] = vi.mocked(fetcher).mock.calls[0];
+    expect(String(url)).toBe("https://eu.api.otari.ai/api/v1/models");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer otk_v1_eu_secret",
+    );
+  });
+
+  it("keeps the configured deployment for a plain key", async () => {
+    const fetcher: typeof fetch = vi.fn(async () =>
+      modelsResponse(["openai:gpt-5"]),
+    );
+    const { provider } = registerProvider({}, fetcher);
+
+    await provider.seedCatalog("otk_v1_us_secret");
+
+    expect(String(vi.mocked(fetcher).mock.calls[0][0])).toBe(
+      "https://api.otari.ai/api/v1/models",
+    );
+  });
+
   it("does not send the unset env-var name as a key", async () => {
     const { provider, fetcher } = registerProvider();
     await provider.seedCatalog("OTARI_API_KEY");
