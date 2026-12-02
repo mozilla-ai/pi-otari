@@ -1,6 +1,18 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
-import { isPrivateModel } from "./private-inference.js";
 import type { ModelCost, OtariModel } from "./types.js";
+
+/** The instance Otari's Tinfoil relay serves: it reads every request as `tinfoil:<model>`. */
+const PRIVATE_PREFIX = "tinfoil:";
+
+/** Whether `id` is served privately, through Otari's Tinfoil relay. */
+export function isPrivateModel(id: string): boolean {
+  return id.startsWith(PRIVATE_PREFIX) && id.length > PRIVATE_PREFIX.length;
+}
+
+/** The model name the enclave and the relay expect: the id without its prefix. */
+export function privateModelName(id: string): string {
+  return id.slice(PRIVATE_PREFIX.length);
+}
 
 /** Conservative fallbacks for models whose metadata omits these limits. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;

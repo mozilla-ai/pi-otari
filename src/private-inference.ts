@@ -9,8 +9,9 @@
  * body is sealed.
  */
 
-/** The instance Otari's relay serves: it reads every request as `tinfoil:<model>`. */
-const PRIVATE_PREFIX = "tinfoil:";
+import { isPrivateModel, privateModelName } from "./model-mapper.js";
+
+export { isPrivateModel, privateModelName };
 
 /** Where Tinfoil publishes the attestation bundle the SDK verifies. */
 export const TINFOIL_ATTESTATION_URL = "https://atc.tinfoil.sh";
@@ -22,16 +23,6 @@ const OUTPUT_LIMIT_FIELDS = [
   "max_completion_tokens",
   "max_output_tokens",
 ] as const;
-
-/** Whether `id` is served privately, through Otari's Tinfoil relay. */
-export function isPrivateModel(id: string): boolean {
-  return id.startsWith(PRIVATE_PREFIX) && id.length > PRIVATE_PREFIX.length;
-}
-
-/** The model name the enclave and the relay expect: the id without its prefix. */
-export function privateModelName(id: string): string {
-  return id.slice(PRIVATE_PREFIX.length);
-}
 
 /** The relay's base URL under an Otari API root such as `.../api/v1`. */
 export function relayBaseUrl(baseUrl: string): string {
