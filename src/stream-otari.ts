@@ -45,7 +45,7 @@ function describeReasoningRejection(
 ): string {
   return [
     `Otari model "${model.id}" rejected reasoning level "${level}".`,
-    "Otari does not currently expose this model's supported reasoning levels. Try another level or disable reasoning.",
+    "Try another level, or turn reasoning off where the model offers it.",
     message,
   ].join("\n\n");
 }

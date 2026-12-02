@@ -54,6 +54,40 @@ describe("omp provider", () => {
     });
   });
 
+  it("offers omp only the thinking efforts Otari lists for a model", () => {
+    const registerProvider = vi.fn();
+    const pi = { registerProvider } as unknown as ExtensionAPI;
+    registerOtariProvider(
+      pi,
+      config,
+      [
+        {
+          id: "amazon/ergo-1.0",
+          reasoning: true,
+          reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+          source: "standard",
+        },
+        { id: "x/unlisted", reasoning: true, source: "standard" },
+      ],
+      { catalog: new Set() },
+    );
+    const models = (registerProvider.mock.calls[0][1] as ProviderConfig).models;
+
+    expect(models?.[0].thinking?.efforts).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(models?.[1].thinking?.efforts).toEqual([
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+  });
+
   it("streams through omp's openai-completions transport with the key omp resolved", () => {
     const { providerConfig } = registerProvider();
     streamSimple.mockReturnValue({

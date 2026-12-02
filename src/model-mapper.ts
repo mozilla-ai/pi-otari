@@ -15,6 +15,40 @@ export const THINKING_LEVEL_MAP = {
   max: "max",
 } as const;
 
+type ThinkingLevel = keyof typeof THINKING_LEVEL_MAP;
+
+const THINKING_LEVELS = Object.keys(THINKING_LEVEL_MAP) as ThinkingLevel[];
+
+/**
+ * The levels above off that a reasoning model offers: those Otari lists for
+ * it, or every level when Otari lists none that Pi has.
+ */
+export function offeredThinkingLevels(model: OtariModel): ThinkingLevel[] {
+  const listed = THINKING_LEVELS.filter((level) =>
+    model.reasoningEfforts?.includes(level),
+  );
+  return listed.length > 0 ? listed : THINKING_LEVELS;
+}
+
+/**
+ * Pi's thinking-level map for a reasoning model. A level the model does not
+ * offer maps to null, which Pi hides, and so does off when Otari lists the
+ * model's levels without `none`, because the model cannot stop reasoning.
+ */
+export function thinkingLevelMap(
+  model: OtariModel,
+): Partial<Record<"off" | ThinkingLevel, string | null>> {
+  const offered = offeredThinkingLevels(model);
+  const map: Partial<Record<"off" | ThinkingLevel, string | null>> =
+    model.reasoningEfforts && !model.reasoningEfforts.includes("none")
+      ? { off: null }
+      : {};
+  for (const level of THINKING_LEVELS) {
+    map[level] = offered.includes(level) ? THINKING_LEVEL_MAP[level] : null;
+  }
+  return map;
+}
+
 /**
  * OpenAI wire settings for every Otari model: Otari routes to backends that
  * take max_tokens and do not accept the developer role.
@@ -67,6 +101,18 @@ function parseReasoning(item: Record<string, unknown>): boolean | undefined {
   return item.supported_parameters.includes("reasoning");
 }
 
+/** The `reasoning_effort` values in Otari's `reasoning.supported_efforts`. */
+function parseReasoningEfforts(
+  item: Record<string, unknown>,
+): string[] | undefined {
+  const efforts = record(item.reasoning)?.supported_efforts;
+  if (!Array.isArray(efforts)) return undefined;
+  const names = efforts.filter(
+    (effort): effort is string => typeof effort === "string",
+  );
+  return names.length > 0 ? [...new Set(names)] : undefined;
+}
+
 function parseCost(
   pricing: Record<string, unknown> | undefined,
 ): ModelCost | undefined {
@@ -106,6 +152,7 @@ function parseStandardEntry(value: unknown): OtariModel | undefined {
         ? item.name.trim()
         : undefined,
     reasoning: parseReasoning(item),
+    reasoningEfforts: parseReasoningEfforts(item),
     input:
       parseInput(item.input_modalities) ??
       parseInput(record(item.architecture)?.input_modalities) ??
