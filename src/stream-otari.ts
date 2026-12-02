@@ -8,6 +8,12 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
 import {
+  createPrivateFetch,
+  isPrivateModel,
+  privateModelName,
+  relayBaseUrl,
+} from "./private-inference.js";
+import {
   type Catalog,
   describeStale,
   isStale,
@@ -97,6 +103,18 @@ export function withConversationId(
   };
 }
 
+const privateFetches = new Map<string, typeof fetch>();
+
+/** One private fetch per Otari deployment, so its enclave is verified once. */
+function sharedPrivateFetch(baseUrl: string): typeof fetch {
+  let found = privateFetches.get(baseUrl);
+  if (!found) {
+    found = createPrivateFetch(baseUrl);
+    privateFetches.set(baseUrl, found);
+  }
+  return found;
+}
+
 /** The host's OpenAI-compatible stream that Otari requests are sent through. */
 export type OtariDelegateStream = (
   model: Model<"openai-completions">,
@@ -110,11 +128,17 @@ export type OtariDelegateStream = (
  *
  * `wrapFetch`, when given, decorates the fetch the delegate uses for each
  * request; the provider uses it to declare Otari's gateway-run tools.
+ *
+ * A `tinfoil:` model is sent to Otari's Tinfoil relay instead, with the
+ * bare model name and through `privateFetch`, which encrypts the body for an
+ * attested enclave. Gateway tools are not declared on it: Otari cannot run a
+ * tool for a request it cannot read.
  */
 export function createStreamOtari(
   catalog: Catalog,
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
+  privateFetch: (baseUrl: string) => typeof fetch = sharedPrivateFetch,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -123,14 +147,24 @@ export function createStreamOtari(
   ) {
     const stream = createAssistantMessageEventStream();
     const openAIModel = model as Model<"openai-completions">;
-    const streamOptions: SimpleStreamOptions | undefined = wrapFetch
-      ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
-      : options;
+    const isPrivate = isPrivateModel(openAIModel.id);
+    const requestModel: Model<"openai-completions"> = isPrivate
+      ? {
+          ...openAIModel,
+          id: privateModelName(openAIModel.id),
+          baseUrl: relayBaseUrl(openAIModel.baseUrl),
+        }
+      : openAIModel;
+    const streamOptions: SimpleStreamOptions | undefined = isPrivate
+      ? { ...options, fetch: privateFetch(openAIModel.baseUrl) }
+      : wrapFetch
+        ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
+        : options;
 
     (async () => {
       try {
         const attempt = delegate(
-          openAIModel,
+          requestModel,
           context,
           withConversationId(streamOptions),
         );

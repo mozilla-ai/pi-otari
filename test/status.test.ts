@@ -137,6 +137,25 @@ describe("lifecycle UI", () => {
     );
   });
 
+  it("marks a private model TEE and names no gateway tool for it", async () => {
+    const webSearch = new GatewayToolState(WEB_SEARCH);
+    webSearch.probed("available");
+    const { handlers } = harness(
+      { models: [], diagnostics: [], discoverySource: "none" },
+      new Set(),
+      [webSearch],
+    );
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "otari", id: "tinfoil:gpt-oss-120b" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+      "pi-otari",
+      "Otari → tinfoil:gpt-oss-120b · TEE",
+    );
+  });
+
   it("redraws the status when web search state changes between events", async () => {
     let refresh = () => {};
     const webSearch = new GatewayToolState(WEB_SEARCH, () => refresh());

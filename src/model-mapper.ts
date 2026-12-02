@@ -1,4 +1,5 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import { isPrivateModel } from "./private-inference.js";
 import type { ModelCost, OtariModel } from "./types.js";
 
 /** Conservative fallbacks for models whose metadata omits these limits. */
@@ -141,9 +142,11 @@ type ProviderChatModelConfig = Extract<
 >;
 
 export function toProviderModel(model: OtariModel): ProviderChatModelConfig {
+  const name = model.name ?? model.id;
   return {
     id: model.id,
-    name: model.name ?? model.id,
+    // The same mark Otari's dashboard puts on these requests.
+    name: isPrivateModel(model.id) ? `${name} · TEE` : name,
     reasoning: model.reasoning ?? false,
     input: model.input ?? ["text"],
     cost: model.cost ?? ZERO_COST,
