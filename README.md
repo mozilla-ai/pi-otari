@@ -18,7 +18,7 @@
 ## Requirements
 
 - [Pi](https://pi.dev) 0.81.0 or newer, installed and available as `pi` (older versions can install the package but the extension will remain disabled and show an upgrade message)
-- Node.js 22.19.0 or newer
+- Node.js 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or 26.12.1 or newer, as Tinfoil's SDK for [private inference](#private-inference) requires
 - An Otari workspace API key
 - At least one upstream provider and model enabled in your Otari workspace
 
@@ -130,6 +130,16 @@ Fetch lets the model send GET requests to arbitrary public URLs, within the work
 
 The extension learns availability from the gateway's tools catalog (`GET {OTARI_BASE_URL}/tools`) whenever the model list refreshes, and Pi's status line shows `Otari → <model-id> · web search · web fetch`, naming each tool while it is offered. A deployment whose catalog route is unreachable, such as a hybrid gateway, is probed optimistically instead: requests keep declaring both tools until the gateway refuses one. When the first request after a refresh that declares a tool is rejected with a 400, 403, or 422, it is retried without the last tool the gateway has not yet accepted (fetch before search), and then without the next, until one attempt succeeds or none is left. The tool dropped just before a success was the problem (no search backend configured, fetch not enabled, the tool not allowed for the workspace, or a gateway too old to know it): it stays off until the next model refresh, and a warning names the gateway's reason. A tool dropped earlier than that is tried again on the next request, so one refused tool never switches off the other. If the same client error survives every retry, it is shown as usual and both tools stay on. Once the gateway has accepted a declaration, later errors never drop that tool.
 
+## Private inference
+
+Otari models named `tinfoil:<model>`, such as `tinfoil:gpt-oss-120b`, run inside a [Tinfoil](https://tinfoil.sh) hardware enclave, and nothing between Pi and that enclave can read the prompts or the answers, Otari and Tinfoil's own servers included. Pi marks them `TEE` in `/model` and in the status line.
+
+For these models the extension does not use Otari's chat completions route. It verifies the enclave with Tinfoil's SDK before the first request, checking that the hardware report is signed by AMD or Intel and that the enclave runs the code Tinfoil published, then encrypts each request body for that enclave and sends it through Otari's Tinfoil relay (`{OTARI_BASE_URL}/tinfoil`). Otari authenticates the key, enforces budgets, and meters the request from the model name and token counts it can see, and Pi decrypts the answer. The enclave is verified once per Pi process and again when its key changes or a request fails.
+
+Pi's own tools, such as reading files and running commands, work as with any model: they run on your machine, and their results travel encrypted. Otari's [web search and web fetch](#web-search-and-web-fetch) are never declared on these models, because Otari cannot run a tool for a request it cannot read.
+
+These models need an Otari deployment that serves its Tinfoil relay and an organization that allows private inference. They appear in `/model` when Otari lists them; otherwise add them with `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`. Tinfoil's SDK is loaded only when one of these models is first used.
+
 ## Reasoning levels
 
 Models that Otari discovery marks as reasoning-capable (`reasoning` in the model's `supported_parameters`) expose Pi's `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` reasoning levels. Models without that capability use Pi's conservative non-reasoning default. The extension forwards the selected level unchanged. Pi's default remains `medium` unless the user configures or selects another level.
@@ -227,7 +237,7 @@ HTTP is accepted only for loopback development endpoints.
 
 ## Privacy and security
 
-Model requests using `otari/*` pass through Otari and the selected upstream provider. Each of those requests carries Pi's session id in an `Otari-Conversation-Id` header, which Otari uses to group a session's requests into one trace. The extension does not maintain its own credential file. When you use `/login otari`, Pi stores the API key in `~/.pi/agent/auth.json`; when you use `OTARI_API_KEY`, the key remains environment-provided. The extension stores no prompts, responses, tool content, or telemetry. Pi persists provider model metadata in its native model store. Discovery rejects redirects and sends the token only to the configured model-discovery endpoint. When discovery returns `404` from a self-hosted gateway, the extension also requests that gateway's public health route on the other API prefix, again without the token. With [subagent routing](#subagent-routing) on, the extension also sends, for each single `subagent` launch in the parent model's messages (even one that is later blocked), the subagent's task, agent name, model ids, Pi's session id and the tool call id to `{OTARI_BASE_URL}/routing/recommend`, with the token and without following redirects. The session id lets Otari relate the launches of one session. A trusted project's `.pi/settings.json` can turn routing on, so trust only projects you would let send subagent tasks to Otari.
+Model requests using `otari/*` pass through Otari and the selected upstream provider. Each of those requests carries Pi's session id in an `Otari-Conversation-Id` header, which Otari uses to group a session's requests into one trace. The extension does not maintain its own credential file. When you use `/login otari`, Pi stores the API key in `~/.pi/agent/auth.json`; when you use `OTARI_API_KEY`, the key remains environment-provided. The extension stores no prompts, responses, tool content, or telemetry. For a [private model](#private-inference), the request body is encrypted for an attested Tinfoil enclave before it leaves Pi, so Otari sees the model name, the output limit, the request's size and timing, and the token counts Tinfoil reports, but not its content. Pi persists provider model metadata in its native model store. Discovery rejects redirects and sends the token only to the configured model-discovery endpoint. When discovery returns `404` from a self-hosted gateway, the extension also requests that gateway's public health route on the other API prefix, again without the token. With [subagent routing](#subagent-routing) on, the extension also sends, for each single `subagent` launch in the parent model's messages (even one that is later blocked), the subagent's task, agent name, model ids, Pi's session id and the tool call id to `{OTARI_BASE_URL}/routing/recommend`, with the token and without following redirects. The session id lets Otari relate the launches of one session. A trusted project's `.pi/settings.json` can turn routing on, so trust only projects you would let send subagent tasks to Otari.
 
 ## Troubleshooting
 
@@ -246,6 +256,8 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **“hosted model discovery is unavailable”:** The hosted `/models` endpoint returned `404` or `405`. No public catalog fallback is supported. Retry discovery when the service is available; if the error persists, contact the Otari service operator.
 - **“Otari model discovery returned HTTP 404 … Set OTARI_BASE_URL=…”:** `OTARI_BASE_URL` has the wrong API prefix for that gateway. Set it to the URL shown and restart Pi. Otari 0.6.0 and newer serve `/api/v1`; older gateways served `/v1`.
 - **“Could not refresh otari; showing cached models”:** this is Pi's summary. The extension's own warning next to it has the cause and, where possible, the fix.
+- **`403` `private_inference_not_allowed`:** the workspace's organization has private inference turned off. Ask an organization admin to allow it, or select a model without `TEE`.
+- **A `tinfoil:` model fails before any answer, naming attestation or verification:** Tinfoil's SDK could not verify the enclave, so nothing was sent. Check that `https://atc.tinfoil.sh` is reachable from your machine and retry; the next request verifies again.
 - **Models listed that no longer exist, or new ones missing:** the list is a cache. Open `/model` to refresh it. See [The model list is a cache](#the-model-list-is-a-cache).
 
 ## Contributing

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node.js 22.19.0 or newer
+- Node.js 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or 26.12.1 or newer
 - npm
 - [Pi](https://pi.dev) 0.81.0 or newer, installed and available as `pi`
 - An Otari API key for local integration testing

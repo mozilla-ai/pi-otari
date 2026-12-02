@@ -1,6 +1,19 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import type { ModelCost, OtariModel } from "./types.js";
 
+/** The instance Otari's Tinfoil relay serves: it reads every request as `tinfoil:<model>`. */
+const PRIVATE_PREFIX = "tinfoil:";
+
+/** Whether `id` is served privately, through Otari's Tinfoil relay. */
+export function isPrivateModel(id: string): boolean {
+  return id.startsWith(PRIVATE_PREFIX) && id.length > PRIVATE_PREFIX.length;
+}
+
+/** The model name the enclave and the relay expect: the id without its prefix. */
+export function privateModelName(id: string): string {
+  return id.slice(PRIVATE_PREFIX.length);
+}
+
 /** Conservative fallbacks for models whose metadata omits these limits. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_TOKENS = 16_384;
@@ -141,9 +154,11 @@ type ProviderChatModelConfig = Extract<
 >;
 
 export function toProviderModel(model: OtariModel): ProviderChatModelConfig {
+  const name = model.name ?? model.id;
   return {
     id: model.id,
-    name: model.name ?? model.id,
+    // The same mark Otari's dashboard puts on these requests.
+    name: isPrivateModel(model.id) ? `${name} · TEE` : name,
     reasoning: model.reasoning ?? false,
     input: model.input ?? ["text"],
     cost: model.cost ?? ZERO_COST,
