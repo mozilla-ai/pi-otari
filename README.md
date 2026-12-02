@@ -86,7 +86,7 @@ The same package is an [omp](https://github.com/oh-my-pi/omp) plugin: omp reads 
    omp login otari
    ```
 
-   This is the same masked API-key prompt as on Pi, not OAuth; the key is stored in omp's credential store and wins over `OTARI_API_KEY`, exactly like Pi's `/login otari`. For CI and containers, set `OTARI_API_KEY` instead.
+   This is the same masked API-key prompt as on Pi, not OAuth; the key is stored in omp's credential store and wins over `OTARI_API_KEY`, exactly like Pi's `/login otari`. For CI and containers, set `OTARI_API_KEY` instead. From omp 19.2.0 the login asks for the region first, and the extension follows the region stored with the key for model discovery as well as for requests, so an EU workspace needs no `OTARI_BASE_URL`.
 
 3. Pick an `otari` model with `/model` and prompt normally. omp discovers the Otari catalog through the extension and shows every authenticated model; there is no `/scoped-models` step. The status line shows `Otari → <model-id>`.
 
@@ -235,6 +235,8 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **No Otari models in `/model`:** run `/scoped-models`, search for `otari`, enable models, and press <kbd>Ctrl</kbd>+<kbd>S</kbd>. If no models are available there, set `OTARI_MODELS` before starting or restarting Pi.
 - **“Otari returned no models for this workspace”:** discovery succeeded but the workspace has no enabled provider or model. Enable one in Otari, then open `/model` to refresh; until then `/model` lists no Otari models.
 - **Missing credentials:** run `/login otari`, or set `OTARI_API_KEY` before starting or restarting Pi.
+- **`421` naming another host:** that key belongs to the otari.ai region the message names, and this deployment refuses it before it routes the request. Log in with a key from the workspace's own region. A key minted in one region never works in the other, and each region is a separate account with its own wallet.
+- **`402` insufficient funds:** the workspace's account has no credit left for a request the deployment pays for. Add funds at the address the error names. On otari.ai the two regions bill separate accounts, so a balance in one does not cover the other.
 - **401/403:** Otari rejected the key used for discovery. Run `/login otari` with a valid replacement key, or set `OTARI_API_KEY` and restart Pi; then confirm workspace access. One possible cause is a stale key saved with `/login otari`, which takes precedence over `OTARI_API_KEY`; run `/logout otari` to fall back to the environment variable. The cached model list stays in place until the key is fixed.
 - **Unknown model:** the selected provider or model is not enabled in your Otari workspace. Enable it in Otari, refresh the provider, or select a different Otari model in Pi.
 - **“Otari refused its web search tool: …”:** the gateway rejected the `otari_web_search` declaration, so the request was retried without it and web search is paused until the next model refresh. The quoted reason is the gateway's own: configure a search backend (a `web_search_provider` key or `web_search_url`) or enable web search for the workspace in Otari. Set `OTARI_WEB_SEARCH=off` to stop declaring the tool.

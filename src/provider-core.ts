@@ -42,16 +42,18 @@ export interface ProviderCore {
   setCatalog(ids: Iterable<string>): void;
   /**
    * Discover Otari's models with `token`, refreshing the catalog and the
-   * gateway tools and reporting diagnostics. Rejects when discovery fails.
+   * gateway tools and reporting diagnostics. `baseUrl` is the deployment the
+   * token belongs to, when the host knows it, and defaults to the configured
+   * one. Rejects when discovery fails.
    */
-  discover(token: string | undefined): Promise<OtariModel[]>;
+  discover(token: string | undefined, baseUrl?: string): Promise<OtariModel[]>;
   /**
    * Fill the catalog from Otari when nothing has filled it yet, for hosts
    * that may skip discovery on a cached model list. Resolves once the catalog
    * is filled or discovery has failed; failures stay quiet, since the host's
    * own refresh reports them.
    */
-  seedCatalog(token: string | undefined): Promise<void>;
+  seedCatalog(token: string | undefined, baseUrl?: string): Promise<void>;
 }
 
 export function createProviderCore(
@@ -98,8 +100,17 @@ export function createProviderCore(
     setCatalog(result.models.map((model) => model.id));
     reportStaleSelectors();
   };
-  const discoverWith = (token: string | undefined) =>
-    discoverModels({ ...config, token, environmentModels: [] }, fetcher());
+  // A stored credential names the deployment its key belongs to, so it wins
+  // over the configured URL for every call discovery makes.
+  const deployment = (baseUrl: string | undefined): OtariConfig => ({
+    ...config,
+    baseUrl: baseUrl ?? config.baseUrl,
+  });
+  const discoverWith = (token: string | undefined, baseUrl?: string) =>
+    discoverModels(
+      { ...deployment(baseUrl), token, environmentModels: [] },
+      fetcher(),
+    );
 
   let seeding: Promise<void> | undefined;
 
@@ -121,16 +132,16 @@ export function createProviderCore(
             })
         : undefined,
     setCatalog,
-    async discover(token) {
+    async discover(token, baseUrl) {
       // Probe alongside discovery so a slow /tools never adds its own timeout
       // to the refresh. probeGatewayTools never rejects; its answer is only
       // applied once discovery has succeeded.
       const probe =
         gatewayTools.length > 0
-          ? probeGatewayTools(config, token, fetcher())
+          ? probeGatewayTools(deployment(baseUrl), token, fetcher())
           : undefined;
       try {
-        const result = await discoverWith(token);
+        const result = await discoverWith(token, baseUrl);
         for (const diagnostic of result.diagnostics)
           dependencies.onDiagnostic?.(diagnostic);
         discovered(result);
@@ -146,9 +157,9 @@ export function createProviderCore(
         throw error;
       }
     },
-    seedCatalog(token) {
+    seedCatalog(token, baseUrl) {
       if (catalog.size > 0) return Promise.resolve();
-      seeding ??= discoverWith(token)
+      seeding ??= discoverWith(token, baseUrl)
         .then((result) => {
           // A refresh that answered meanwhile is the newer list.
           if (catalog.size === 0) discovered(result);
