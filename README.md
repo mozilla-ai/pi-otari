@@ -18,7 +18,7 @@
 ## Requirements
 
 - [Pi](https://pi.dev) 0.81.0 or newer, installed and available as `pi` (older versions can install the package but the extension will remain disabled and show an upgrade message)
-- Node.js 22.19.0 or newer
+- Node.js 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or 26.12.1 or newer, as Tinfoil's SDK for [private inference](#private-inference) requires
 - An Otari workspace API key
 - At least one upstream provider and model enabled in your Otari workspace
 
@@ -138,7 +138,7 @@ For these models the extension does not use Otari's chat completions route. It v
 
 Pi's own tools, such as reading files and running commands, work as with any model: they run on your machine, and their results travel encrypted. Otari's [web search and web fetch](#web-search-and-web-fetch) are never declared on these models, because Otari cannot run a tool for a request it cannot read.
 
-These models need an Otari deployment that serves its Tinfoil relay and an organization that allows private inference. They appear in `/model` when Otari lists them; otherwise add them with `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`. Tinfoil's SDK asks for Node.js 22.23.4, 24.22.1, or 26.12.1 or newer, and is loaded only when one of these models is first used.
+These models need an Otari deployment that serves its Tinfoil relay and an organization that allows private inference. They appear in `/model` when Otari lists them; otherwise add them with `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`. Tinfoil's SDK is loaded only when one of these models is first used.
 
 ## Reasoning levels
 
