@@ -3,6 +3,8 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   parseStandardModelList,
+  THINKING_LEVEL_MAP,
+  thinkingLevelMap,
   toProviderModel,
 } from "../src/model-mapper.js";
 
@@ -137,6 +139,91 @@ describe("model mapping", () => {
       undefined,
     ]);
     expect(toProviderModel(models[0]).reasoning).toBe(true);
+  });
+
+  it("reads the reasoning levels Otari lists in reasoning.supported_efforts", () => {
+    const models = parseStandardModelList({
+      data: [
+        {
+          id: "amazon/ergo-1.0",
+          supported_parameters: ["tools", "tool_choice", "reasoning"],
+          reasoning: {
+            supported_efforts: ["low", "medium", "high", "xhigh", "max"],
+            default_effort: "medium",
+            default_enabled: true,
+          },
+        },
+        {
+          id: "x/mixed",
+          reasoning: { supported_efforts: ["none", "low", 3, "low", null] },
+        },
+        { id: "x/empty", reasoning: { supported_efforts: [] } },
+        { id: "x/malformed", reasoning: { supported_efforts: "low" } },
+        { id: "x/unlisted", supported_parameters: ["reasoning"] },
+      ],
+    });
+
+    expect(models.map((model) => model.reasoningEfforts)).toEqual([
+      ["low", "medium", "high", "xhigh", "max"],
+      ["none", "low"],
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // The reasoning object is not the boolean flag, so the flag still comes
+    // from supported_parameters.
+    expect(models[0].reasoning).toBe(true);
+  });
+
+  it("offers only the listed levels, and off only where none is listed", () => {
+    const always = thinkingLevelMap({
+      id: "amazon/ergo-1.0",
+      reasoning: true,
+      reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      source: "standard",
+    });
+    expect(always).toEqual({
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    });
+
+    const switchable = thinkingLevelMap({
+      id: "x/switchable",
+      reasoning: true,
+      reasoningEfforts: ["none", "low", "medium", "high"],
+      source: "standard",
+    });
+    expect(switchable).toEqual({
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: null,
+      max: null,
+    });
+  });
+
+  it("offers every level for a reasoning model with no level Pi has listed", () => {
+    expect(
+      thinkingLevelMap({
+        id: "x/unlisted",
+        reasoning: true,
+        source: "standard",
+      }),
+    ).toEqual(THINKING_LEVEL_MAP);
+    expect(
+      thinkingLevelMap({
+        id: "x/switch-only",
+        reasoning: true,
+        reasoningEfforts: ["none"],
+        source: "standard",
+      }),
+    ).toEqual(THINKING_LEVEL_MAP);
   });
 
   it("prices cache reads and writes, at the input rate when unset", () => {

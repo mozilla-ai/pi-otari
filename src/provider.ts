@@ -9,7 +9,7 @@ import { useDeployment } from "./config.js";
 import { otariApiKeyAuth, storedDeployment } from "./login.js";
 import {
   OTARI_COMPAT,
-  THINKING_LEVEL_MAP,
+  thinkingLevelMap,
   toProviderModel,
 } from "./model-mapper.js";
 import {
@@ -32,7 +32,7 @@ function toRuntimeModel(
     baseUrl,
     api: "openai-completions",
     ...(providerModel.reasoning
-      ? { thinkingLevelMap: THINKING_LEVEL_MAP }
+      ? { thinkingLevelMap: thinkingLevelMap(model) }
       : {}),
     compat: OTARI_COMPAT,
   };

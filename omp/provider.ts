@@ -4,7 +4,11 @@ import type {
   ProviderConfig,
   ProviderModelConfig,
 } from "@oh-my-pi/pi-coding-agent";
-import { OTARI_COMPAT, toProviderModel } from "../src/model-mapper.js";
+import {
+  OTARI_COMPAT,
+  offeredThinkingLevels,
+  toProviderModel,
+} from "../src/model-mapper.js";
 import {
   createProviderCore,
   type ProviderDependencies,
@@ -63,10 +67,17 @@ function toOmpModel(model: OtariModel): ProviderModelConfig {
     contextWindow: base.contextWindow,
     maxTokens: base.maxTokens,
     compat: OTARI_COMPAT,
-    // Otari accepts Pi's thinking levels by name; omp's "effort" mode maps
-    // the selected level onto the request's reasoning_effort unchanged.
+    // omp's "effort" mode sends the selected level as reasoning_effort
+    // unchanged, so it offers only the levels the model takes.
     ...(base.reasoning
-      ? { thinking: { mode: "effort" as const, efforts: THINKING_EFFORTS } }
+      ? {
+          thinking: {
+            mode: "effort" as const,
+            efforts: THINKING_EFFORTS.filter((effort) =>
+              offeredThinkingLevels(model).includes(effort),
+            ),
+          },
+        }
       : {}),
   };
 }
