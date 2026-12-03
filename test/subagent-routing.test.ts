@@ -50,8 +50,14 @@ function harness(options: Options = {}) {
     string,
     (event: unknown, ctx: unknown) => Promise<unknown>
   >();
+  const bus = new Map<string, (data: unknown) => void>();
   const pi = {
     on: vi.fn((name: string, handler: never) => handlers.set(name, handler)),
+    events: {
+      on: (channel: string, handler: (data: unknown) => void) => {
+        bus.set(channel, handler);
+      },
+    },
     getActiveTools: () => options.activeTools ?? ["read", "subagent"],
     getSettings: vi.fn(
       options.getSettings ??
@@ -142,7 +148,12 @@ function harness(options: Options = {}) {
       { type: "tool_result", toolCallId, toolName, details, isError: false },
       ctx,
     );
-  return { spawn, endMessage, endTurn, finish, ctx, fetcher, notify };
+  // pi-subagents says that a background run ended.
+  const complete = async (data: unknown) => {
+    bus.get("subagent:async-complete")?.(data);
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  return { spawn, endMessage, endTurn, finish, complete, ctx, fetcher, notify };
 }
 
 const sentBody = (fetcher: ReturnType<typeof vi.fn>) =>
@@ -863,6 +874,35 @@ describe("subagent routing", () => {
       await finish(details);
 
       expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports a background launch when its run ends, also after the turn", async () => {
+      const { spawn, finish, endTurn, complete, fetcher } = harness({
+        fetch: decided(),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      await finish({ mode: "single", results: [], asyncId: "run-1" });
+      await endTurn();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      await complete({ runId: "run-1", ...child() });
+      await complete({ runId: "run-1", ...child() });
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      const [url, init] = fetcher.mock.calls[1] as [string, RequestInit];
+      expect(url).toContain(`/routing/decisions/${DECISION}/outcome`);
+      expect(JSON.parse(String(init.body)).usage[0]).toMatchObject({
+        model: "openai:gpt-5-mini",
+        input_tokens: 1200,
+      });
+    });
+
+    it("sends nothing for a background run it did not route", async () => {
+      const { complete, fetcher } = harness({ fetch: decided() });
+
+      await complete({ runId: "run-9", ...child() });
+
+      expect(fetcher).not.toHaveBeenCalled();
     });
 
     it("sends nothing for a launch Otari did not route", async () => {

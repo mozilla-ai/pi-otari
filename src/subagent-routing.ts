@@ -16,6 +16,10 @@ import type { OtariConfig } from "./types.js";
 export const DEADLINE_MS = 3000;
 /** How long a finished subagent waits for Otari to take what it consumed. */
 export const OUTCOME_DEADLINE_MS = 2000;
+// pi-subagents' event for a background run that ended, with its results.
+const BACKGROUND_COMPLETE = "subagent:async-complete";
+// A run that never ends must not be remembered forever.
+const MAX_BACKGROUND_RUNS = 256;
 
 const PROVIDER = "otari";
 // Otari's limits on the facts it is sent; longer values would cost the answer.
@@ -40,6 +44,9 @@ interface Report {
   decisionId: string;
   token: string;
 }
+
+/** A launch Otari's choice started: where to report it, and its model. */
+type Started = Report & { model: string };
 
 /** What every launch in one message needs before Otari can be asked. */
 interface Setup {
@@ -216,13 +223,19 @@ function usageLine(details: unknown, startedOn: string) {
     cache_read_tokens: count(usage?.cacheRead),
     cache_write_tokens: count(usage?.cacheWrite),
   };
-  // A background launch returns before its subagent has consumed anything.
+  // Nothing consumed is nothing to price.
   return line.input_tokens ||
     line.output_tokens ||
     line.cache_read_tokens ||
     line.cache_write_tokens
     ? line
     : undefined;
+}
+
+/** The run id of a launch that pi-subagents started in the background. */
+function backgroundRun(details: unknown): string | undefined {
+  const { asyncId } = (details ?? {}) as { asyncId?: unknown };
+  return typeof asyncId === "string" && asyncId !== "" ? asyncId : undefined;
 }
 
 /** Ask Otari for the model, or throw an error whose message says why not. */
@@ -314,7 +327,10 @@ export function registerSubagentRouting(
     { input: Record<string, unknown>; decision: Promise<Decision> }
   >();
   // The launches of this turn that Otari's choice started, by tool call.
-  const started = new Map<string, Report & { model: string }>();
+  const started = new Map<string, Started>();
+  // The routed launches still running in the background, by pi-subagents' run
+  // id. A run outlives its turn, and one that ends after pi does is not reported.
+  const background = new Map<string, Started>();
 
   function routingIsOn(): boolean {
     try {
@@ -446,16 +462,14 @@ export function registerSubagentRouting(
     started.clear();
   });
 
-  pi.on("tool_result", async (event) => {
-    if (event.toolName !== "subagent") return;
-    const launch = started.get(event.toolCallId);
-    started.delete(event.toolCallId);
-    if (!launch) return;
-    const line = usageLine(event.details, launch.model);
+  /**
+   * Tell Otari what one routed launch consumed. Token counts and a model id
+   * only, never the task or its result. The report is a courtesy to Otari's
+   * dashboard: whatever becomes of it, the result is left as it is.
+   */
+  async function report(launch: Started, details: unknown): Promise<void> {
+    const line = usageLine(details, launch.model);
     if (!line) return;
-    // Token counts and a model id only, never the task or its result. The
-    // report is a courtesy to Otari's dashboard: whatever becomes of it, the
-    // result is left as it is.
     try {
       const response = await request(
         `${config.baseUrl}/routing/decisions/${encodeURIComponent(launch.decisionId)}/outcome`,
@@ -469,6 +483,30 @@ export function registerSubagentRouting(
     } catch {
       // Unreachable, slow or refused: Otari keeps the decision with no outcome.
     }
+  }
+
+  pi.on("tool_result", async (event) => {
+    if (event.toolName !== "subagent") return;
+    const launch = started.get(event.toolCallId);
+    started.delete(event.toolCallId);
+    if (!launch) return;
+    const run = backgroundRun(event.details);
+    if (run === undefined) return report(launch, event.details);
+    // A background launch returns before its subagent has consumed anything;
+    // pi-subagents says what it consumed when the run ends.
+    if (background.size >= MAX_BACKGROUND_RUNS) {
+      background.delete(background.keys().next().value as string);
+    }
+    background.set(run, launch);
+  });
+
+  pi.events?.on(BACKGROUND_COMPLETE, (data) => {
+    const run = (data as { runId?: unknown } | undefined)?.runId;
+    if (typeof run !== "string") return;
+    const launch = background.get(run);
+    if (!launch) return;
+    background.delete(run);
+    void report(launch, data);
   });
 
   pi.on("tool_call", async (event, ctx) => {

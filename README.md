@@ -179,7 +179,7 @@ Limits:
 - It needs an Otari gateway that recommends models for Pi ([mozilla-ai/otari#2198](https://github.com/mozilla-ai/otari/issues/2198)), with a decision provider configured. Standalone (self-hosted) deployments serve the route.
 - Only single launches are routed, and only one that names its task: the task is what Otari chooses a model for. A launch with no task starts on its usual model, and a notice says so. Workflows, parallel tasks, chains, `/run`, and other launches that do not go through the `subagent` tool call start on their usual model.
 - Otari is asked when the message ends, before Pi checks each tool call. A launch that Pi or another extension then blocks has already been sent to Otari.
-- A subagent started in the background returns before it has consumed anything, so what it consumed is not reported and it adds nothing to the savings.
+- A subagent started in the background is reported when its run ends. If Pi closes before that, nothing is reported and it adds nothing to the savings. The same is true of a foreground launch that is detached while it runs.
 - Otari prices a model only under its Otari id. A launch that would have started on another provider's model, such as a parent on `anthropic/claude-opus-5-5`, is counted with no saving, unless Otari lists a model by that same id.
 - The recommended model counts as an explicit model in pi-subagents, so it wins over an agent's own `model:`. An enforced `subagents.modelScope` can still refuse it.
 
