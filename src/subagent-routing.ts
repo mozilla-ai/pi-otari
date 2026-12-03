@@ -14,6 +14,8 @@ import type { OtariConfig } from "./types.js";
 
 /** How long a spawn waits for Otari before it starts on its usual model. */
 export const DEADLINE_MS = 3000;
+/** How long a finished subagent waits for Otari to take what it consumed. */
+export const OUTCOME_DEADLINE_MS = 2000;
 
 const PROVIDER = "otari";
 // Otari's limits on the facts it is sent; longer values would cost the answer.
@@ -30,6 +32,13 @@ const NO_TOOL_RUN = ["error", "aborted", "length"];
 interface Recommendation {
   model?: unknown;
   reason?: unknown;
+  decision_id?: unknown;
+}
+
+/** Otari's record of a recommendation, and the key that may report on it. */
+interface Report {
+  decisionId: string;
+  token: string;
 }
 
 /** What every launch in one message needs before Otari can be asked. */
@@ -46,7 +55,7 @@ type Decision =
   /** Routing cannot work until the user fixes something; said once. */
   | { kind: "off"; notice: string }
   /** Starts on `model`, a full pi model id. */
-  | { kind: "routed"; model: string; reason?: string }
+  | { kind: "routed"; model: string; reason?: string; report?: Report }
   /** Starts on its usual model, because of `why`. */
   | { kind: "failed"; why: string };
 
@@ -142,6 +151,40 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** What one finished launch consumed, as Otari's outcome route takes it. */
+function usageLine(details: unknown, startedOn: string) {
+  const results = (details as { results?: unknown } | undefined)?.results;
+  // Anything but one child is not the launch the decision was made for.
+  if (!Array.isArray(results) || results.length !== 1) return undefined;
+  const { usage, model } = (results[0] ?? {}) as {
+    usage?: Record<string, unknown>;
+    model?: unknown;
+  };
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      ? value
+      : 0;
+  const line = {
+    model:
+      typeof model === "string" &&
+      model !== "" &&
+      model.length <= MAX_MODEL_CHARS
+        ? model
+        : startedOn,
+    input_tokens: count(usage?.input),
+    output_tokens: count(usage?.output),
+    cache_read_tokens: count(usage?.cacheRead),
+    cache_write_tokens: count(usage?.cacheWrite),
+  };
+  // A background launch returns before its subagent has consumed anything.
+  return line.input_tokens ||
+    line.output_tokens ||
+    line.cache_read_tokens ||
+    line.cache_write_tokens
+    ? line
+    : undefined;
+}
+
 /** Ask Otari for the model, or throw an error whose message says why not. */
 async function recommend(
   ctx: ExtensionContext,
@@ -204,13 +247,19 @@ async function recommend(
     model: `${PROVIDER}/${model}${suffix}`,
     reason:
       typeof answer.reason === "string" ? plain(answer.reason) : undefined,
+    report:
+      typeof answer.decision_id === "string" && answer.decision_id !== ""
+        ? { decisionId: answer.decision_id, token }
+        : undefined,
   };
 }
 
 /**
  * Before pi-subagents starts a subagent, ask Otari which model it should run
- * on, and start it there. Off unless pi's settings turn it on. Any failure
- * leaves the launch as it was: routing never blocks a subagent.
+ * on, and start it there. When it ends, tell Otari what it consumed, so Otari
+ * can work out what the recommendation saved. Off unless pi's settings turn
+ * it on. Any failure leaves the launch as it was: routing never blocks a
+ * subagent.
  */
 export function registerSubagentRouting(
   pi: ExtensionAPI,
@@ -224,6 +273,8 @@ export function registerSubagentRouting(
     string,
     { input: Record<string, unknown>; decision: Promise<Decision> }
   >();
+  // The launches of this turn that Otari's choice started, by tool call.
+  const started = new Map<string, Report & { model: string }>();
 
   /** Read the settings, the key and the candidates, or say why not. */
   async function setUp(ctx: ExtensionContext): Promise<Setup | Decision> {
@@ -335,6 +386,32 @@ export function registerSubagentRouting(
 
   pi.on("turn_end", () => {
     asked.clear();
+    started.clear();
+  });
+
+  pi.on("tool_result", async (event) => {
+    if (event.toolName !== "subagent") return;
+    const launch = started.get(event.toolCallId);
+    started.delete(event.toolCallId);
+    if (!launch) return;
+    const line = usageLine(event.details, launch.model);
+    if (!line) return;
+    // Token counts and a model id only, never the task or its result. The
+    // report is a courtesy to Otari's dashboard: whatever becomes of it, the
+    // result is left as it is.
+    try {
+      const response = await request(
+        `${config.baseUrl}/routing/decisions/${encodeURIComponent(launch.decisionId)}/outcome`,
+        launch.token,
+        AbortSignal.timeout(OUTCOME_DEADLINE_MS),
+        dependencies.fetch,
+        { usage: [line] },
+        "PUT",
+      );
+      await response.body?.cancel();
+    } catch {
+      // Unreachable, slow or refused: Otari keeps the decision with no outcome.
+    }
   });
 
   pi.on("tool_call", async (event, ctx) => {
@@ -367,6 +444,12 @@ export function registerSubagentRouting(
         // pi-subagents reads the mutated input; an explicit model wins over
         // the agent's own.
         input.model = decision.model;
+        if (decision.report) {
+          started.set(event.toolCallId, {
+            ...decision.report,
+            model: decision.model,
+          });
+        }
         if (ctx.hasUI) {
           ctx.ui.notify(
             `${agent} starts on ${decision.model}, Otari's choice${decision.reason ? ` (${decision.reason})` : ""}`,

@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEADLINE_MS,
+  OUTCOME_DEADLINE_MS,
   registerSubagentRouting,
 } from "../src/subagent-routing.js";
 import type { OtariConfig } from "../src/types.js";
@@ -129,7 +130,17 @@ function harness(options: Options = {}) {
       ctx,
     );
   const endTurn = () => handlers.get("turn_end")?.({ type: "turn_end" }, ctx);
-  return { spawn, endMessage, endTurn, ctx, fetcher, notify };
+  // The subagent tool returns, with what pi-subagents says of its children.
+  const finish = (
+    details: unknown,
+    toolName = "subagent",
+    toolCallId = "call-1",
+  ) =>
+    handlers.get("tool_result")?.(
+      { type: "tool_result", toolCallId, toolName, details, isError: false },
+      ctx,
+    );
+  return { spawn, endMessage, endTurn, finish, ctx, fetcher, notify };
 }
 
 const sentBody = (fetcher: ReturnType<typeof vi.fn>) =>
@@ -665,5 +676,174 @@ describe("subagent routing", () => {
     const [message] = notify.mock.calls[0] as [string];
     const reason = message.slice(message.indexOf("(") + 1, -1);
     expect(reason).toBe(`[31mred [0m ${"x".repeat(188)}`);
+  });
+
+  describe("reporting what a routed subagent consumed", () => {
+    const DECISION = "0b0e8a52-6d0e-4c0f-9a57-0c7f6a4f3a11";
+    const decided = (body: Record<string, unknown> = {}) =>
+      vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+        init?.method === "PUT"
+          ? new Response(null, { status: 204 })
+          : answer({
+              model: "openai:gpt-5-mini",
+              decision_id: DECISION,
+              ...body,
+            }),
+      );
+    const child = (overrides: Record<string, unknown> = {}) => ({
+      mode: "single",
+      results: [
+        {
+          agent: "scout",
+          model: "openai:gpt-5-mini",
+          usage: {
+            input: 1200,
+            output: 340,
+            cacheRead: 42000,
+            cacheWrite: 9000,
+            cost: 0.01,
+            turns: 3,
+          },
+          ...overrides,
+        },
+      ],
+    });
+
+    it("sends the child's token counts and model to the decision", async () => {
+      const fetch = decided();
+      const { spawn, finish, fetcher } = harness({
+        fetch,
+        storedKey: "tk_stored",
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      const result = await finish(child());
+
+      expect(result).toBeUndefined();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      const [url, init] = fetcher.mock.calls[1] as [string, RequestInit];
+      expect(url).toBe(
+        `https://otari.test/api/v1/routing/decisions/${DECISION}/outcome`,
+      );
+      expect(init.method).toBe("PUT");
+      expect(new Headers(init.headers).get("authorization")).toBe(
+        "Bearer tk_stored",
+      );
+      expect(JSON.parse(String(init.body))).toEqual({
+        usage: [
+          {
+            model: "openai:gpt-5-mini",
+            input_tokens: 1200,
+            output_tokens: 340,
+            cache_read_tokens: 42000,
+            cache_write_tokens: 9000,
+          },
+        ],
+      });
+    });
+
+    it("names the model the launch started on when the child names none", async () => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided() });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child({ model: undefined }));
+
+      const init = fetcher.mock.calls[1][1] as RequestInit;
+      expect(JSON.parse(String(init.body)).usage[0].model).toBe(
+        "otari/openai:gpt-5-mini",
+      );
+    });
+
+    it("reports once", async () => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided() });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child());
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["Otari named no decision", { decision_id: undefined }, child()],
+      [
+        "the launch went to the background",
+        {},
+        child({
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }),
+      ],
+      ["the result has no children", {}, { mode: "single", results: [] }],
+      ["the result has no details", {}, undefined],
+    ])("sends nothing when %s", async (_name, body, details) => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided(body) });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(details);
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends nothing for a launch Otari did not route", async () => {
+      const { spawn, finish, fetcher } = harness({
+        fetch: async () => answer({}, 503),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends nothing for another tool, or after the turn ended", async () => {
+      const { spawn, finish, endTurn, fetcher } = harness({
+        fetch: decided(),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child(), "bash");
+      await endTurn();
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the result alone when Otari refuses the report", async () => {
+      const { spawn, finish, notify } = harness({
+        fetch: async (_url, init) =>
+          init?.method === "PUT"
+            ? answer({ detail: "No such decision." }, 404)
+            : answer({ model: "openai:gpt-5-mini", decision_id: DECISION }),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      notify.mockClear();
+
+      await expect(finish(child())).resolves.toBeUndefined();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("gives up on a report Otari does not take in time", async () => {
+      vi.useFakeTimers();
+      const { spawn, finish, notify } = harness({
+        fetch: (_url, init) =>
+          init?.method === "PUT"
+            ? new Promise<Response>((_resolve, reject) => {
+                init.signal?.addEventListener("abort", () =>
+                  reject(init.signal?.reason),
+                );
+              })
+            : Promise.resolve(
+                answer({ model: "openai:gpt-5-mini", decision_id: DECISION }),
+              ),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      notify.mockClear();
+
+      const finished = finish(child());
+      await vi.advanceTimersByTimeAsync(OUTCOME_DEADLINE_MS);
+
+      await expect(finished).resolves.toBeUndefined();
+      expect(notify).not.toHaveBeenCalled();
+    });
   });
 });
