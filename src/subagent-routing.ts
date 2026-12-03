@@ -83,9 +83,12 @@ export interface SubagentRoutingDependencies {
  * nulls before the tool runs, so a null counts as absent.
  */
 function isSingleLaunch(input: Record<string, unknown>): boolean {
+  return startsOneAgent(input) && typeof input.task === "string";
+}
+
+function startsOneAgent(input: Record<string, unknown>): boolean {
   return (
     typeof input.agent === "string" &&
-    typeof input.task === "string" &&
     input.action == null &&
     input.workflow == null &&
     input.tasks == null &&
@@ -313,6 +316,14 @@ export function registerSubagentRouting(
   // The launches of this turn that Otari's choice started, by tool call.
   const started = new Map<string, Report & { model: string }>();
 
+  function routingIsOn(): boolean {
+    try {
+      return readRoutingSettings(pi.getSettings()).enabled;
+    } catch {
+      return false;
+    }
+  }
+
   /** Read the settings, the key and the candidates, or say why not. */
   async function setUp(ctx: ExtensionContext): Promise<Setup | Decision> {
     let settings: RoutingSettings;
@@ -463,7 +474,17 @@ export function registerSubagentRouting(
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "subagent") return;
     const input = event.input as Record<string, unknown>;
-    if (!isSingleLaunch(input)) return;
+    if (!isSingleLaunch(input)) {
+      // The task is what Otari chooses a model for. Without one it is not
+      // asked, and saying so tells this launch from one that was routed.
+      if (startsOneAgent(input) && ctx.hasUI && routingIsOn()) {
+        ctx.ui.notify(
+          `Otari was not asked (the launch names no task); ${String(input.agent)} starts on its usual model`,
+          "warning",
+        );
+      }
+      return;
+    }
 
     const saved = asked.get(event.toolCallId);
     asked.delete(event.toolCallId);

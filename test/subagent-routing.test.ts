@@ -317,6 +317,35 @@ describe("subagent routing", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("says that a launch with no task was not routed", async () => {
+    const { spawn, notify } = harness();
+
+    await spawn({ agent: "scout" });
+
+    expect(notify).toHaveBeenCalledWith(
+      "Otari was not asked (the launch names no task); scout starts on its usual model",
+      "warning",
+    );
+  });
+
+  it.each([
+    ["routing is off", { agent: "scout" }, {}],
+    [
+      "the call starts no single agent",
+      { tasks: [{ agent: "a", task: "x" }] },
+      undefined,
+    ],
+  ])(
+    "says nothing of a launch with no task when %s",
+    async (_name, input, settings) => {
+      const { spawn, notify } = harness(settings ? { settings } : {});
+
+      await spawn(input);
+
+      expect(notify).not.toHaveBeenCalled();
+    },
+  );
+
   it("does nothing when routing is off", async () => {
     const { spawn, fetcher } = harness({ settings: {} });
 
