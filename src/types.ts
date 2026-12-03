@@ -28,6 +28,8 @@ export interface OtariModel {
   id: string;
   name?: string;
   reasoning?: boolean;
+  /** The reasoning efforts the model accepts, as Otari lists them; unset where Otari does not know. */
+  reasoningEfforts?: string[];
   input?: Array<"text" | "image">;
   contextWindow?: number;
   maxTokens?: number;

@@ -142,9 +142,9 @@ Otari lists them where it serves the relay and the workspace's organization allo
 
 ## Reasoning levels
 
-Models that Otari discovery marks as reasoning-capable (`reasoning` in the model's `supported_parameters`) expose Pi's `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` reasoning levels. Models without that capability use Pi's conservative non-reasoning default. The extension forwards the selected level unchanged. Pi's default remains `medium` unless the user configures or selects another level.
+Models that Otari discovery marks as reasoning-capable (`reasoning` in the model's `supported_parameters`) expose Pi's `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` reasoning levels. Models without that capability use Pi's conservative non-reasoning default. Pi's default remains `medium` unless the user configures or selects another level.
 
-Otari discovery does not yet provide each model's supported reasoning levels, so the levels exposed for a reasoning model are optimistic: an upstream model may reject a level it does not support. The extension preserves that error without silently retrying at a different level or without reasoning. When the upstream error reports supported values, they appear in Pi's error message.
+Where Otari lists the efforts a model accepts (`reasoning.supported_efforts`), each Pi level is sent as itself if the model takes it, and otherwise as the nearest one it does, the next higher first: for a model that takes `low`, `high` and `max`, `medium` is sent as `high` and `minimal` as `low`. On omp, the efforts offered are the model's own. Where Otari lists none, the selected level is sent unchanged, and a model may reject a level it does not support. The extension preserves that error without silently retrying at a different level or without reasoning. When the upstream error reports supported values, they appear in Pi's error message.
 
 ## Subagent routing
 

@@ -3,6 +3,8 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   parseStandardModelList,
+  THINKING_LEVEL_MAP,
+  thinkingLevelMapFor,
   toProviderModel,
 } from "../src/model-mapper.js";
 
@@ -188,5 +190,55 @@ describe("model mapping", () => {
       maxTokens: DEFAULT_MAX_TOKENS,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     });
+  });
+});
+
+describe("thinking levels a model accepts", () => {
+  it("are read from Otari's supported efforts", () => {
+    const [model] = parseStandardModelList({
+      data: [
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          supported_parameters: ["reasoning"],
+          reasoning: {
+            supported_efforts: ["none", "low", "high", "xhigh", "max"],
+          },
+        },
+      ],
+    });
+
+    expect(model.reasoningEfforts).toEqual([
+      "none",
+      "low",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+  });
+
+  it("map each Pi level to itself or the nearest accepted one, the next higher first", () => {
+    expect(
+      thinkingLevelMapFor(["none", "low", "high", "xhigh", "max"]),
+    ).toEqual({
+      minimal: "low",
+      low: "low",
+      medium: "high",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    });
+    expect(thinkingLevelMapFor(["low", "medium", "high"])).toEqual({
+      minimal: "low",
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "high",
+      max: "high",
+    });
+  });
+
+  it("send each level unchanged where Otari lists none Pi knows", () => {
+    expect(thinkingLevelMapFor(undefined)).toEqual(THINKING_LEVEL_MAP);
+    expect(thinkingLevelMapFor(["none"])).toEqual(THINKING_LEVEL_MAP);
   });
 });
