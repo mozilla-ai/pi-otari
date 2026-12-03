@@ -171,12 +171,16 @@ Routing is off by default. Turn it on in Pi's settings, globally in `~/.pi/agent
 
 When the parent model's message ends, the extension asks Otari about each single `subagent` launch in it, all at once. It sends the agent name, the task and the parent model, waits at most 3 seconds, and starts the subagent on `otari/<recommended model>`. A thinking level set on the launch's own model, such as `:high`, is kept when the recommended model supports reasoning. A notice shows the choice. If anything fails, such as a timeout, an error from Otari, or a model Pi cannot run, the subagent starts on the model it would have had anyway, and the notice says why.
 
+When a routed subagent ends, the extension tells Otari what it consumed: the token counts pi-subagents reports for it and the model it ran on, never the task or its result. Otari prices those tokens at that model and at the model the launch would have started on, and the **Savings** tab of its dashboard's Routing page adds up the difference. The report waits at most 2 seconds and changes nothing about the subagent's result, so a report that fails only leaves that subagent out of the savings.
+
 Limits:
 
 - It needs Pi 0.99.0 or newer, and an Otari API key from `/login otari` or `OTARI_API_KEY`.
 - It needs an Otari gateway that recommends models for Pi ([mozilla-ai/otari#2198](https://github.com/mozilla-ai/otari/issues/2198)), with a decision provider configured. Standalone (self-hosted) deployments serve the route.
 - Only single launches are routed. Workflows, parallel tasks, chains, `/run`, and other launches that do not go through the `subagent` tool call start on their usual model.
 - Otari is asked when the message ends, before Pi checks each tool call. A launch that Pi or another extension then blocks has already been sent to Otari.
+- A subagent started in the background returns before it has consumed anything, so what it consumed is not reported and it adds nothing to the savings.
+- Otari prices a model only under its Otari id. A launch that would have started on another provider's model, such as a parent on `anthropic/claude-opus-5-5`, is counted with no saving.
 - The recommended model counts as an explicit model in pi-subagents, so it wins over an agent's own `model:`. An enforced `subagents.modelScope` can still refuse it.
 
 ## Guardrails
