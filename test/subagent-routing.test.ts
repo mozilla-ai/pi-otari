@@ -4,6 +4,7 @@ import {
   DEADLINE_MS,
   OUTCOME_DEADLINE_MS,
   registerSubagentRouting,
+  type UsualModel,
 } from "../src/subagent-routing.js";
 import type { OtariConfig } from "../src/types.js";
 
@@ -41,6 +42,7 @@ interface Options {
   hasUI?: boolean;
   signal?: AbortSignal;
   activeTools?: string[];
+  usualModel?: UsualModel;
 }
 
 function harness(options: Options = {}) {
@@ -70,7 +72,7 @@ function harness(options: Options = {}) {
   registerSubagentRouting(
     pi,
     "token" in options ? { ...config, token: options.token } : config,
-    { fetch: fetcher },
+    { fetch: fetcher, usualModel: options.usualModel },
   );
   const known = new Set(options.known ?? KNOWN);
   const notReasoning = new Set(options.notReasoning ?? []);
@@ -676,6 +678,56 @@ describe("subagent routing", () => {
     const [message] = notify.mock.calls[0] as [string];
     const reason = message.slice(message.indexOf("(") + 1, -1);
     expect(reason).toBe(`[31mred [0m ${"x".repeat(188)}`);
+  });
+
+  describe("the model a launch would have started on", () => {
+    it("sends the agent's configured model when the launch names none", async () => {
+      const usualModel = vi.fn(async () => "otari/openai:gpt-5-mini:low");
+      const { spawn, fetcher, ctx } = harness({ usualModel });
+
+      const { input } = await spawn({ agent: "scout", task: "Find X" });
+
+      expect(usualModel).toHaveBeenCalledWith(expect.anything(), ctx, "scout");
+      expect(sentBody(fetcher).requested_model).toBe(
+        "otari/openai:gpt-5-mini:low",
+      );
+      // The level is the agent's own, which pi-subagents still applies.
+      expect(input.model).toBe("otari/openai:gpt-5-mini");
+    });
+
+    it("does not look the agent up when the launch names a model", async () => {
+      const usualModel = vi.fn(async () => "otari/openai:gpt-5-mini");
+      const { spawn, fetcher } = harness({ usualModel });
+
+      await spawn({
+        agent: "scout",
+        task: "Find X",
+        model: "otari/anthropic:claude-opus-5-5",
+      });
+
+      expect(usualModel).not.toHaveBeenCalled();
+      expect(sentBody(fetcher).requested_model).toBe(
+        "otari/anthropic:claude-opus-5-5",
+      );
+    });
+
+    it.each([
+      ["cannot say", async () => undefined],
+      [
+        "fails",
+        async () => {
+          throw new Error("no pi-subagents");
+        },
+      ],
+      ["names a model too long for Otari", async () => "x".repeat(257)],
+    ])("still routes when the lookup %s", async (_name, usualModel) => {
+      const { spawn, fetcher } = harness({ usualModel });
+
+      const { input } = await spawn({ agent: "scout", task: "Find X" });
+
+      expect(sentBody(fetcher).requested_model).toBeNull();
+      expect(input.model).toBe("otari/openai:gpt-5-mini");
+    });
   });
 
   describe("reporting what a routed subagent consumed", () => {
