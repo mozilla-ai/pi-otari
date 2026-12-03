@@ -132,13 +132,13 @@ The extension learns availability from the gateway's tools catalog (`GET {OTARI_
 
 ## Private inference
 
-Otari models named `tinfoil:<model>`, such as `tinfoil:gpt-oss-120b`, run inside a [Tinfoil](https://tinfoil.sh) hardware enclave, and nothing between Pi and that enclave can read the prompts or the answers, Otari and Tinfoil's own servers included. Pi marks them `TEE` in `/model` and in the status line.
+Otari lists some models as private offerings, served inside a hardware enclave such as [Tinfoil](https://tinfoil.sh)'s, where nothing between Pi and the enclave can read the prompts or the answers, Otari and the provider's own servers included. After `/login otari`, each private offering appears in `/model` as a model of its own, such as `tinfoil:gpt-oss-120b`, marked `TEE` there and in the status line, beside the plain model where Otari serves one.
 
-For these models the extension does not use Otari's chat completions route. It verifies the enclave with Tinfoil's SDK before the first request, checking that the hardware report is signed by AMD or Intel and that the enclave runs the code Tinfoil published, then encrypts each request body for that enclave and sends it through Otari's Tinfoil relay (`{OTARI_BASE_URL}/tinfoil`). Otari authenticates the key, enforces budgets, and meters the request from the model name and token counts it can see, and Pi decrypts the answer. The enclave is verified once per Pi process and again when its key changes or a request fails.
+For these models the extension does not use Otari's chat completions route. It verifies the enclave with Tinfoil's SDK before the first request, checking that the hardware report is signed by AMD or Intel and that the enclave runs the code Tinfoil published, then encrypts each request body for that enclave and sends it through the relay Otari lists for the offering, such as `/api/v1/tinfoil/`. Otari authenticates the key, enforces budgets, and meters the request from the model name and token counts it can see, and Pi decrypts the answer. The enclave is verified once per Pi process and again when its key changes or a request fails.
 
 Pi's own tools, such as reading files and running commands, work as with any model: they run on your machine, and their results travel encrypted. Otari's [web search and web fetch](#web-search-and-web-fetch) are never declared on these models, because Otari cannot run a tool for a request it cannot read.
 
-These models need an Otari deployment that serves its Tinfoil relay and an organization that allows private inference. They appear in `/model` when Otari lists them; otherwise add them with `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`. Tinfoil's SDK is loaded only when one of these models is first used.
+Otari lists them where it serves the relay and the workspace's organization allows private inference. A deployment that serves the relay but does not list private offerings yet can still be used by naming a model in `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`, which is sent through Tinfoil's relay. The extension speaks Tinfoil's protocol, and leaves out an offering whose protocol it does not. Tinfoil's SDK is loaded only when one of these models is first used.
 
 ## Reasoning levels
 

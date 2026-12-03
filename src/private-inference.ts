@@ -10,8 +10,45 @@
  */
 
 import { isPrivateModel, privateModelName } from "./model-mapper.js";
+import type { OtariModel, PrivateRoute } from "./types.js";
 
 export { isPrivateModel, privateModelName };
+
+/** The private offerings the last discovery listed, by model id. */
+const discoveredRoutes = new Map<string, PrivateRoute>();
+
+/** Remember the routes of the private offerings among `models`, replacing what an earlier discovery listed. */
+export function rememberPrivateRoutes(models: readonly OtariModel[]): void {
+  discoveredRoutes.clear();
+  for (const model of models) {
+    if (model.private) discoveredRoutes.set(model.id, model.private);
+  }
+}
+
+/** Where a request for `id` goes privately, and the model it names there; undefined for a plain model. */
+export function privateRouteFor(
+  id: string,
+  baseUrl: string,
+): { relayUrl: string; model: string } | undefined {
+  const discovered = discoveredRoutes.get(id);
+  if (discovered) {
+    return {
+      relayUrl: new URL(discovered.relay, baseUrl)
+        .toString()
+        .replace(/\/+$/, ""),
+      model: discovered.model,
+    };
+  }
+  // A selector set in OTARI_MODELS, before or without discovery: Tinfoil's relay by its name.
+  return isPrivateModel(id)
+    ? { relayUrl: relayBaseUrl(baseUrl), model: privateModelName(id) }
+    : undefined;
+}
+
+/** Whether `id` is sent privately. */
+export function isPrivateSelection(id: string): boolean {
+  return discoveredRoutes.has(id) || isPrivateModel(id);
+}
 
 /** Where Tinfoil publishes the attestation bundle the SDK verifies. */
 export const TINFOIL_ATTESTATION_URL = "https://atc.tinfoil.sh";
@@ -83,10 +120,10 @@ function outputLimit(body: Record<string, unknown>): number | undefined {
  * verification, so the next request verifies again.
  */
 export function createPrivateFetch(
-  baseUrl: string,
+  relayUrl: string,
   createClient: AttestedClientFactory = tinfoilClient,
 ): typeof fetch {
-  const client = createClient(relayBaseUrl(baseUrl));
+  const client = createClient(relayUrl);
   return (async (input, init) => {
     const request = new Request(input, init);
     const text = await request.text();

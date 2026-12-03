@@ -6,6 +6,7 @@ import {
   wrapFetchWithGatewayTools,
 } from "./gateway-tools.js";
 import { selectorsToModels } from "./model-mapper.js";
+import { rememberPrivateRoutes } from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -98,6 +99,7 @@ export function createProviderCore(
   };
   const discovered = (result: { models: OtariModel[] }) => {
     setCatalog(result.models.map((model) => model.id));
+    rememberPrivateRoutes(result.models);
     reportStaleSelectors();
   };
   // A stored credential names the deployment its key belongs to, so it wins
