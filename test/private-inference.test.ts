@@ -5,13 +5,18 @@ import {
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
-import { toProviderModel } from "../src/model-mapper.js";
+import {
+  parseStandardModelList,
+  toProviderModel,
+} from "../src/model-mapper.js";
 import {
   type AttestedClient,
   createPrivateFetch,
   isPrivateModel,
+  isPrivateSelection,
   privateModelName,
   relayBaseUrl,
+  rememberPrivateRoutes,
 } from "../src/private-inference.js";
 import { createStreamOtari } from "../src/stream-otari.js";
 
@@ -47,6 +52,7 @@ function fakeClient(
 }
 
 const BASE = "https://otari.example.com/api/v1";
+const RELAY = `${BASE}/tinfoil`;
 
 function post(body: unknown) {
   return {
@@ -88,7 +94,7 @@ describe("private model ids", () => {
 describe("createPrivateFetch", () => {
   it("labels the request with its model and smallest output limit, and sends the body as it was", async () => {
     const client = fakeClient();
-    const privateFetch = createPrivateFetch(BASE, client.factory);
+    const privateFetch = createPrivateFetch(RELAY, client.factory);
     const body = {
       model: "gpt-oss-120b",
       max_tokens: 4096,
@@ -98,7 +104,7 @@ describe("createPrivateFetch", () => {
 
     await privateFetch(`${BASE}/tinfoil/chat/completions`, post(body));
 
-    expect(client.relays).toEqual([`${BASE}/tinfoil`]);
+    expect(client.relays).toEqual([RELAY]);
     const [sent] = client.sent;
     expect(sent.url).toBe(`${BASE}/tinfoil/chat/completions`);
     expect(sent.headers.get("X-Tinfoil-Model")).toBe("gpt-oss-120b");
@@ -109,7 +115,7 @@ describe("createPrivateFetch", () => {
 
   it("sends no output limit header when the body sets none", async () => {
     const client = fakeClient();
-    const privateFetch = createPrivateFetch(BASE, client.factory);
+    const privateFetch = createPrivateFetch(RELAY, client.factory);
 
     await privateFetch(
       `${BASE}/tinfoil/chat/completions`,
@@ -126,7 +132,7 @@ describe("createPrivateFetch", () => {
     const client = fakeClient(() => {
       throw failure;
     });
-    const privateFetch = createPrivateFetch(BASE, client.factory);
+    const privateFetch = createPrivateFetch(RELAY, client.factory);
     const send = () =>
       privateFetch(
         `${BASE}/tinfoil/chat/completions`,
@@ -142,31 +148,31 @@ describe("createPrivateFetch", () => {
   });
 });
 
+const model = {
+  id: "tinfoil:gpt-oss-120b",
+  baseUrl: BASE,
+  api: "openai-completions",
+} as Model<"openai-completions">;
+
+function capture() {
+  const calls: {
+    model: Model<"openai-completions">;
+    options?: SimpleStreamOptions;
+  }[] = [];
+  const delegate = (
+    sentModel: Model<"openai-completions">,
+    _context: unknown,
+    options?: SimpleStreamOptions,
+  ): AssistantMessageEventStream => {
+    calls.push({ model: sentModel, options });
+    const stream = createAssistantMessageEventStream();
+    stream.end();
+    return stream;
+  };
+  return { calls, delegate };
+}
+
 describe("createStreamOtari for a private model", () => {
-  const model = {
-    id: "tinfoil:gpt-oss-120b",
-    baseUrl: BASE,
-    api: "openai-completions",
-  } as Model<"openai-completions">;
-
-  function capture() {
-    const calls: {
-      model: Model<"openai-completions">;
-      options?: SimpleStreamOptions;
-    }[] = [];
-    const delegate = (
-      sentModel: Model<"openai-completions">,
-      _context: unknown,
-      options?: SimpleStreamOptions,
-    ): AssistantMessageEventStream => {
-      calls.push({ model: sentModel, options });
-      const stream = createAssistantMessageEventStream();
-      stream.end();
-      return stream;
-    };
-    return { calls, delegate };
-  }
-
   it("sends the bare model to the relay through the private fetch, without gateway tools", async () => {
     const { calls, delegate } = capture();
     const privateFetch = (async () => new Response("{}")) as typeof fetch;
@@ -178,8 +184,8 @@ describe("createStreamOtari for a private model", () => {
         wrapped += 1;
         return inner;
       },
-      (baseUrl) => {
-        expect(baseUrl).toBe(BASE);
+      (relayUrl) => {
+        expect(relayUrl).toBe(RELAY);
         return privateFetch;
       },
     )(model, { messages: [] } as never, { sessionId: "session-1" });
@@ -205,5 +211,109 @@ describe("createStreamOtari for a private model", () => {
 
     expect(calls[0].model.id).toBe("openai:gpt-5");
     expect(calls[0].model.baseUrl).toBe(BASE);
+  });
+});
+
+describe("private offerings Otari lists", () => {
+  const listing = {
+    data: [
+      {
+        id: "openai/gpt-oss-120b",
+        name: "GPT OSS 120B",
+        context_window: 131072,
+        pricing: { input_price_per_million: 0.5, output_price_per_million: 1 },
+        private_inference: [
+          {
+            selector: "tinfoil:gpt-oss-120b",
+            provider: "tinfoil",
+            protocol: "ehbp",
+            relay: "/api/v1/tinfoil/",
+            model: "gpt-oss-120b",
+            pricing: {
+              input_price_per_million: 0.1,
+              output_price_per_million: 0.2,
+            },
+          },
+          {
+            selector: "elsewhere:gpt-oss-120b",
+            provider: "elsewhere",
+            protocol: "not-yet-spoken",
+            relay: "/api/v1/elsewhere/",
+            model: "gpt-oss-120b",
+          },
+        ],
+      },
+      {
+        id: "meta/llama3-3-70b",
+        name: "Llama 3.3 70B",
+        private_only: true,
+        private_inference: [
+          {
+            selector: "tinfoil:llama3-3-70b",
+            provider: "tinfoil",
+            protocol: "ehbp",
+            relay: "/api/v1/tinfoil/",
+            model: "llama3-3-70b",
+          },
+        ],
+      },
+    ],
+  };
+
+  it("become models of their own, priced as offered, beside the plain one", () => {
+    const models = parseStandardModelList(listing);
+
+    expect(models.map((model) => model.id)).toEqual([
+      "openai/gpt-oss-120b",
+      "tinfoil:gpt-oss-120b",
+      "tinfoil:llama3-3-70b",
+    ]);
+    const [, tee, privateOnly] = models;
+    expect(tee.cost?.input).toBe(0.1);
+    expect(tee.contextWindow).toBe(131072);
+    expect(tee.private).toEqual({
+      protocol: "ehbp",
+      relay: "/api/v1/tinfoil/",
+      model: "gpt-oss-120b",
+    });
+    expect(toProviderModel(tee).name).toBe("GPT OSS 120B · TEE");
+    expect(privateOnly.private?.model).toBe("llama3-3-70b");
+  });
+
+  it("are sent to the relay Otari named, with the provider's own model name", async () => {
+    rememberPrivateRoutes([
+      {
+        id: "private-a:model-x",
+        source: "standard",
+        private: {
+          protocol: "ehbp",
+          relay: "/api/v1/private-a/",
+          model: "model-x",
+        },
+      },
+    ]);
+    const { calls, delegate } = capture();
+    let relay: string | undefined;
+    const stream = createStreamOtari(
+      new Set(),
+      delegate,
+      undefined,
+      (relayUrl) => {
+        relay = relayUrl;
+        return (async () => new Response("{}")) as typeof fetch;
+      },
+    )({ ...model, id: "private-a:model-x" }, { messages: [] } as never);
+    for await (const _ of stream) {
+      // drain
+    }
+
+    expect(relay).toBe("https://otari.example.com/api/v1/private-a");
+    expect(calls[0].model.id).toBe("model-x");
+    expect(calls[0].model.baseUrl).toBe(
+      "https://otari.example.com/api/v1/private-a",
+    );
+    expect(isPrivateSelection("private-a:model-x")).toBe(true);
+    rememberPrivateRoutes([]);
+    expect(isPrivateSelection("private-a:model-x")).toBe(false);
   });
 });

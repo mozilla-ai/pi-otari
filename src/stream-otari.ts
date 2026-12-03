@@ -7,12 +7,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
-import {
-  createPrivateFetch,
-  isPrivateModel,
-  privateModelName,
-  relayBaseUrl,
-} from "./private-inference.js";
+import { createPrivateFetch, privateRouteFor } from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -106,11 +101,11 @@ export function withConversationId(
 const privateFetches = new Map<string, typeof fetch>();
 
 /** One private fetch per Otari deployment, so its enclave is verified once. */
-function sharedPrivateFetch(baseUrl: string): typeof fetch {
-  let found = privateFetches.get(baseUrl);
+function sharedPrivateFetch(relayUrl: string): typeof fetch {
+  let found = privateFetches.get(relayUrl);
   if (!found) {
-    found = createPrivateFetch(baseUrl);
-    privateFetches.set(baseUrl, found);
+    found = createPrivateFetch(relayUrl);
+    privateFetches.set(relayUrl, found);
   }
   return found;
 }
@@ -138,7 +133,7 @@ export function createStreamOtari(
   catalog: Catalog,
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
-  privateFetch: (baseUrl: string) => typeof fetch = sharedPrivateFetch,
+  privateFetch: (relayUrl: string) => typeof fetch = sharedPrivateFetch,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -147,16 +142,12 @@ export function createStreamOtari(
   ) {
     const stream = createAssistantMessageEventStream();
     const openAIModel = model as Model<"openai-completions">;
-    const isPrivate = isPrivateModel(openAIModel.id);
-    const requestModel: Model<"openai-completions"> = isPrivate
-      ? {
-          ...openAIModel,
-          id: privateModelName(openAIModel.id),
-          baseUrl: relayBaseUrl(openAIModel.baseUrl),
-        }
+    const route = privateRouteFor(openAIModel.id, openAIModel.baseUrl);
+    const requestModel: Model<"openai-completions"> = route
+      ? { ...openAIModel, id: route.model, baseUrl: route.relayUrl }
       : openAIModel;
-    const streamOptions: SimpleStreamOptions | undefined = isPrivate
-      ? { ...options, fetch: privateFetch(openAIModel.baseUrl) }
+    const streamOptions: SimpleStreamOptions | undefined = route
+      ? { ...options, fetch: privateFetch(route.relayUrl) }
       : wrapFetch
         ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
         : options;

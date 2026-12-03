@@ -108,12 +108,58 @@ function parseModality(value: unknown): Array<"text" | "image"> | undefined {
     : undefined;
 }
 
-function parseStandardEntry(value: unknown): OtariModel | undefined {
+/** The private protocols this extension speaks: Tinfoil's, through its SDK. */
+const SUPPORTED_PRIVATE_PROTOCOLS = new Set(["ehbp"]);
+
+/**
+ * The private offerings Otari lists for a model, each as a model of its own
+ * under its selector, priced as the offering is. A protocol the extension
+ * cannot speak is left out.
+ */
+function parsePrivateOfferings(
+  item: Record<string, unknown>,
+  base: OtariModel,
+): OtariModel[] {
+  if (!Array.isArray(item.private_inference)) return [];
+  return item.private_inference.flatMap((value) => {
+    const offering = record(value);
+    if (
+      !offering ||
+      typeof offering.selector !== "string" ||
+      typeof offering.protocol !== "string" ||
+      typeof offering.relay !== "string" ||
+      typeof offering.model !== "string" ||
+      !SUPPORTED_PRIVATE_PROTOCOLS.has(offering.protocol) ||
+      !offering.relay.startsWith("/")
+    )
+      return [];
+    return [
+      {
+        ...base,
+        id: offering.selector.trim(),
+        cost: parseCost(record(offering.pricing)) ?? base.cost,
+        private: {
+          protocol: offering.protocol,
+          relay: offering.relay,
+          model: offering.model,
+        },
+      },
+    ];
+  });
+}
+
+function parseStandardEntry(value: unknown): OtariModel[] {
   const item = record(value);
-  if (!item || typeof item.id !== "string" || item.id.trim() === "")
-    return undefined;
+  if (!item || typeof item.id !== "string" || item.id.trim() === "") return [];
+  const model = parseStandardModel(item);
+  const privateModels = parsePrivateOfferings(item, model);
+  // A model only private offerings serve fails as a plain request, so only its private ones are offered.
+  return item.private_only === true ? privateModels : [model, ...privateModels];
+}
+
+function parseStandardModel(item: Record<string, unknown>): OtariModel {
   return {
-    id: item.id.trim(),
+    id: (item.id as string).trim(),
     name:
       typeof item.name === "string" && item.name.trim()
         ? item.name.trim()
@@ -134,9 +180,7 @@ export function parseStandardModelList(value: unknown): OtariModel[] {
   const root = record(value);
   if (!root || !Array.isArray(root.data))
     throw new Error("Model response must contain a data array");
-  const models = root.data
-    .map(parseStandardEntry)
-    .filter((item): item is OtariModel => item !== undefined);
+  const models = root.data.flatMap(parseStandardEntry);
   if (root.data.length > 0 && models.length === 0) {
     throw new Error("Model response contains no valid model entries");
   }
@@ -158,7 +202,7 @@ export function toProviderModel(model: OtariModel): ProviderChatModelConfig {
   return {
     id: model.id,
     // The same mark Otari's dashboard puts on these requests.
-    name: isPrivateModel(model.id) ? `${name} · TEE` : name,
+    name: model.private || isPrivateModel(model.id) ? `${name} · TEE` : name,
     reasoning: model.reasoning ?? false,
     input: model.input ?? ["text"],
     cost: model.cost ?? ZERO_COST,
