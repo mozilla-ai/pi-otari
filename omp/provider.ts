@@ -50,6 +50,16 @@ const ompOpenAICompletions = ((
     options,
   )) as unknown as OtariDelegateStream;
 
+/** omp's efforts the model accepts, or all of them where Otari does not say. */
+function supportedEfforts(
+  accepted: readonly string[] | undefined,
+): typeof THINKING_EFFORTS {
+  const supported = THINKING_EFFORTS.filter((effort) =>
+    accepted?.includes(effort),
+  );
+  return supported.length > 0 ? supported : THINKING_EFFORTS;
+}
+
 function toOmpModel(model: OtariModel): ProviderModelConfig {
   // Field-by-field from the shared mapper: its return type carries Pi's
   // compat unions, which do not assign to omp's ProviderModelConfig.
@@ -66,7 +76,12 @@ function toOmpModel(model: OtariModel): ProviderModelConfig {
     // Otari accepts Pi's thinking levels by name; omp's "effort" mode maps
     // the selected level onto the request's reasoning_effort unchanged.
     ...(base.reasoning
-      ? { thinking: { mode: "effort" as const, efforts: THINKING_EFFORTS } }
+      ? {
+          thinking: {
+            mode: "effort" as const,
+            efforts: supportedEfforts(model.reasoningEfforts),
+          },
+        }
       : {}),
   };
 }

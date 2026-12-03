@@ -356,14 +356,19 @@ async function main(): Promise<void> {
        * in `supported_parameters` is registered with reasoning off, and Pi
        * would clamp the level. Mark the copy the way the extension marks a
        * reasoning model, so the level reaches the gateway through the same
-       * transport and the reply carries reasoning content.
+       * transport and the reply carries reasoning content. The level map the
+       * extension registered, from the efforts Otari lists, is kept.
        */
       await stage("streaming completion through Pi", async (note) => {
         const selected = {
           ...discovered,
           maxTokens,
           ...(reasoning
-            ? { reasoning: true, thinkingLevelMap: THINKING_LEVEL_MAP }
+            ? {
+                reasoning: true,
+                thinkingLevelMap:
+                  discovered.thinkingLevelMap ?? THINKING_LEVEL_MAP,
+              }
             : {}),
         };
         await session.setModel(selected);

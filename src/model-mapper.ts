@@ -28,6 +28,40 @@ export const THINKING_LEVEL_MAP = {
   max: "max",
 } as const;
 
+/** Pi's thinking levels, lowest first. */
+const THINKING_LEVELS = Object.keys(THINKING_LEVEL_MAP) as Array<
+  keyof typeof THINKING_LEVEL_MAP
+>;
+
+function parseEfforts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const efforts = value.filter(
+    (effort): effort is string => typeof effort === "string",
+  );
+  return efforts.length > 0 ? efforts : undefined;
+}
+
+/**
+ * Pi's thinking levels mapped onto the efforts a model accepts: each level as
+ * itself where the model takes it, else the nearest it does take, the next
+ * higher first. A model that names none of Pi's levels, or whose efforts Otari
+ * does not list, is sent each level unchanged.
+ */
+export function thinkingLevelMapFor(
+  efforts: readonly string[] | undefined,
+): Record<keyof typeof THINKING_LEVEL_MAP, string> {
+  const accepted = THINKING_LEVELS.filter((level) => efforts?.includes(level));
+  if (accepted.length === 0) return { ...THINKING_LEVEL_MAP };
+  const mapped = {} as Record<keyof typeof THINKING_LEVEL_MAP, string>;
+  THINKING_LEVELS.forEach((level, index) => {
+    const higher = accepted.find(
+      (effort) => THINKING_LEVELS.indexOf(effort) >= index,
+    );
+    mapped[level] = higher ?? (accepted.at(-1) as string);
+  });
+  return mapped;
+}
+
 /**
  * OpenAI wire settings for every Otari model: Otari routes to backends that
  * take max_tokens and do not accept the developer role.
@@ -165,6 +199,7 @@ function parseStandardModel(item: Record<string, unknown>): OtariModel {
         ? item.name.trim()
         : undefined,
     reasoning: parseReasoning(item),
+    reasoningEfforts: parseEfforts(record(item.reasoning)?.supported_efforts),
     input:
       parseInput(item.input_modalities) ??
       parseInput(record(item.architecture)?.input_modalities) ??
