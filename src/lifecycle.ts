@@ -1,4 +1,5 @@
 import type { GatewayToolState } from "./gateway-tools.js";
+import { isPrivateSelection } from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -81,10 +82,14 @@ export function createLifecycle(
   const updateStatus = () => {
     if (!shown) return;
     const { ctx, provider, id } = shown;
-    const offered = gatewayTools
-      .filter((state) => state.offered)
-      .map((state) => ` · ${state.tool.label}`)
-      .join("");
+    // A private model's requests are sealed, so Otari runs no tool for them.
+    const offered =
+      id && isPrivateSelection(id)
+        ? " · TEE"
+        : gatewayTools
+            .filter((state) => state.offered)
+            .map((state) => ` · ${state.tool.label}`)
+            .join("");
     ctx.ui.setStatus(
       "pi-otari",
       provider === "otari" && id ? `Otari → ${id}${offered}` : undefined,

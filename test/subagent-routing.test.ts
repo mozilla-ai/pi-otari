@@ -2,7 +2,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEADLINE_MS,
+  OUTCOME_DEADLINE_MS,
   registerSubagentRouting,
+  type UsualModel,
 } from "../src/subagent-routing.js";
 import type { OtariConfig } from "../src/types.js";
 
@@ -40,6 +42,7 @@ interface Options {
   hasUI?: boolean;
   signal?: AbortSignal;
   activeTools?: string[];
+  usualModel?: UsualModel;
 }
 
 function harness(options: Options = {}) {
@@ -47,8 +50,14 @@ function harness(options: Options = {}) {
     string,
     (event: unknown, ctx: unknown) => Promise<unknown>
   >();
+  const bus = new Map<string, (data: unknown) => void>();
   const pi = {
     on: vi.fn((name: string, handler: never) => handlers.set(name, handler)),
+    events: {
+      on: (channel: string, handler: (data: unknown) => void) => {
+        bus.set(channel, handler);
+      },
+    },
     getActiveTools: () => options.activeTools ?? ["read", "subagent"],
     getSettings: vi.fn(
       options.getSettings ??
@@ -69,7 +78,7 @@ function harness(options: Options = {}) {
   registerSubagentRouting(
     pi,
     "token" in options ? { ...config, token: options.token } : config,
-    { fetch: fetcher },
+    { fetch: fetcher, usualModel: options.usualModel },
   );
   const known = new Set(options.known ?? KNOWN);
   const notReasoning = new Set(options.notReasoning ?? []);
@@ -129,7 +138,22 @@ function harness(options: Options = {}) {
       ctx,
     );
   const endTurn = () => handlers.get("turn_end")?.({ type: "turn_end" }, ctx);
-  return { spawn, endMessage, endTurn, ctx, fetcher, notify };
+  // The subagent tool returns, with what pi-subagents says of its children.
+  const finish = (
+    details: unknown,
+    toolName = "subagent",
+    toolCallId = "call-1",
+  ) =>
+    handlers.get("tool_result")?.(
+      { type: "tool_result", toolCallId, toolName, details, isError: false },
+      ctx,
+    );
+  // pi-subagents says that a background run ended.
+  const complete = async (data: unknown) => {
+    bus.get("subagent:async-complete")?.(data);
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  return { spawn, endMessage, endTurn, finish, complete, ctx, fetcher, notify };
 }
 
 const sentBody = (fetcher: ReturnType<typeof vi.fn>) =>
@@ -303,6 +327,35 @@ describe("subagent routing", () => {
 
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it("says that a launch with no task was not routed", async () => {
+    const { spawn, notify } = harness();
+
+    await spawn({ agent: "scout" });
+
+    expect(notify).toHaveBeenCalledWith(
+      "Otari was not asked (the launch names no task); scout starts on its usual model",
+      "warning",
+    );
+  });
+
+  it.each([
+    ["routing is off", { agent: "scout" }, {}],
+    [
+      "the call starts no single agent",
+      { tasks: [{ agent: "a", task: "x" }] },
+      undefined,
+    ],
+  ])(
+    "says nothing of a launch with no task when %s",
+    async (_name, input, settings) => {
+      const { spawn, notify } = harness(settings ? { settings } : {});
+
+      await spawn(input);
+
+      expect(notify).not.toHaveBeenCalled();
+    },
+  );
 
   it("does nothing when routing is off", async () => {
     const { spawn, fetcher } = harness({ settings: {} });
@@ -665,5 +718,253 @@ describe("subagent routing", () => {
     const [message] = notify.mock.calls[0] as [string];
     const reason = message.slice(message.indexOf("(") + 1, -1);
     expect(reason).toBe(`[31mred [0m ${"x".repeat(188)}`);
+  });
+
+  describe("the model a launch would have started on", () => {
+    it("sends the agent's configured model when the launch names none", async () => {
+      const usualModel = vi.fn(async () => "otari/openai:gpt-5-mini:low");
+      const { spawn, fetcher, ctx } = harness({ usualModel });
+
+      const { input } = await spawn({ agent: "scout", task: "Find X" });
+
+      expect(usualModel).toHaveBeenCalledWith(expect.anything(), ctx, "scout");
+      expect(sentBody(fetcher).requested_model).toBe(
+        "otari/openai:gpt-5-mini:low",
+      );
+      // The level is the agent's own, which pi-subagents still applies.
+      expect(input.model).toBe("otari/openai:gpt-5-mini");
+    });
+
+    it("does not look the agent up when the launch names a model", async () => {
+      const usualModel = vi.fn(async () => "otari/openai:gpt-5-mini");
+      const { spawn, fetcher } = harness({ usualModel });
+
+      await spawn({
+        agent: "scout",
+        task: "Find X",
+        model: "otari/anthropic:claude-opus-5-5",
+      });
+
+      expect(usualModel).not.toHaveBeenCalled();
+      expect(sentBody(fetcher).requested_model).toBe(
+        "otari/anthropic:claude-opus-5-5",
+      );
+    });
+
+    it.each([
+      ["cannot say", async () => undefined],
+      [
+        "fails",
+        async () => {
+          throw new Error("no pi-subagents");
+        },
+      ],
+      ["names a model too long for Otari", async () => "x".repeat(257)],
+    ])("still routes when the lookup %s", async (_name, usualModel) => {
+      const { spawn, fetcher } = harness({ usualModel });
+
+      const { input } = await spawn({ agent: "scout", task: "Find X" });
+
+      expect(sentBody(fetcher).requested_model).toBeNull();
+      expect(input.model).toBe("otari/openai:gpt-5-mini");
+    });
+  });
+
+  describe("reporting what a routed subagent consumed", () => {
+    const DECISION = "0b0e8a52-6d0e-4c0f-9a57-0c7f6a4f3a11";
+    const decided = (body: Record<string, unknown> = {}) =>
+      vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+        init?.method === "PUT"
+          ? new Response(null, { status: 204 })
+          : answer({
+              model: "openai:gpt-5-mini",
+              decision_id: DECISION,
+              ...body,
+            }),
+      );
+    const child = (overrides: Record<string, unknown> = {}) => ({
+      mode: "single",
+      results: [
+        {
+          agent: "scout",
+          model: "openai:gpt-5-mini",
+          usage: {
+            input: 1200,
+            output: 340,
+            cacheRead: 42000,
+            cacheWrite: 9000,
+            cost: 0.01,
+            turns: 3,
+          },
+          ...overrides,
+        },
+      ],
+    });
+
+    it("sends the child's token counts and model to the decision", async () => {
+      const fetch = decided();
+      const { spawn, finish, fetcher } = harness({
+        fetch,
+        storedKey: "tk_stored",
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      const result = await finish(child());
+
+      expect(result).toBeUndefined();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      const [url, init] = fetcher.mock.calls[1] as [string, RequestInit];
+      expect(url).toBe(
+        `https://otari.test/api/v1/routing/decisions/${DECISION}/outcome`,
+      );
+      expect(init.method).toBe("PUT");
+      expect(new Headers(init.headers).get("authorization")).toBe(
+        "Bearer tk_stored",
+      );
+      expect(JSON.parse(String(init.body))).toEqual({
+        usage: [
+          {
+            model: "openai:gpt-5-mini",
+            input_tokens: 1200,
+            output_tokens: 340,
+            cache_read_tokens: 42000,
+            cache_write_tokens: 9000,
+          },
+        ],
+      });
+    });
+
+    it("names the model the launch started on when the child names none", async () => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided() });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child({ model: undefined }));
+
+      const init = fetcher.mock.calls[1][1] as RequestInit;
+      expect(JSON.parse(String(init.body)).usage[0].model).toBe(
+        "otari/openai:gpt-5-mini",
+      );
+    });
+
+    it("reports once", async () => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided() });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child());
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["Otari named no decision", { decision_id: undefined }, child()],
+      [
+        "the launch went to the background",
+        {},
+        child({
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }),
+      ],
+      ["the result has no children", {}, { mode: "single", results: [] }],
+      ["the result has no details", {}, undefined],
+    ])("sends nothing when %s", async (_name, body, details) => {
+      const { spawn, finish, fetcher } = harness({ fetch: decided(body) });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(details);
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports a background launch when its run ends, also after the turn", async () => {
+      const { spawn, finish, endTurn, complete, fetcher } = harness({
+        fetch: decided(),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      await finish({ mode: "single", results: [], asyncId: "run-1" });
+      await endTurn();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      await complete({ runId: "run-1", ...child() });
+      await complete({ runId: "run-1", ...child() });
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      const [url, init] = fetcher.mock.calls[1] as [string, RequestInit];
+      expect(url).toContain(`/routing/decisions/${DECISION}/outcome`);
+      expect(JSON.parse(String(init.body)).usage[0]).toMatchObject({
+        model: "openai:gpt-5-mini",
+        input_tokens: 1200,
+      });
+    });
+
+    it("sends nothing for a background run it did not route", async () => {
+      const { complete, fetcher } = harness({ fetch: decided() });
+
+      await complete({ runId: "run-9", ...child() });
+
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing for a launch Otari did not route", async () => {
+      const { spawn, finish, fetcher } = harness({
+        fetch: async () => answer({}, 503),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends nothing for another tool, or after the turn ended", async () => {
+      const { spawn, finish, endTurn, fetcher } = harness({
+        fetch: decided(),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+
+      await finish(child(), "bash");
+      await endTurn();
+      await finish(child());
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the result alone when Otari refuses the report", async () => {
+      const { spawn, finish, notify } = harness({
+        fetch: async (_url, init) =>
+          init?.method === "PUT"
+            ? answer({ detail: "No such decision." }, 404)
+            : answer({ model: "openai:gpt-5-mini", decision_id: DECISION }),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      notify.mockClear();
+
+      await expect(finish(child())).resolves.toBeUndefined();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("gives up on a report Otari does not take in time", async () => {
+      vi.useFakeTimers();
+      const { spawn, finish, notify } = harness({
+        fetch: (_url, init) =>
+          init?.method === "PUT"
+            ? new Promise<Response>((_resolve, reject) => {
+                init.signal?.addEventListener("abort", () =>
+                  reject(init.signal?.reason),
+                );
+              })
+            : Promise.resolve(
+                answer({ model: "openai:gpt-5-mini", decision_id: DECISION }),
+              ),
+      });
+      await spawn({ agent: "scout", task: "Find X" });
+      notify.mockClear();
+
+      const finished = finish(child());
+      await vi.advanceTimersByTimeAsync(OUTCOME_DEADLINE_MS);
+
+      await expect(finished).resolves.toBeUndefined();
+      expect(notify).not.toHaveBeenCalled();
+    });
   });
 });

@@ -95,11 +95,11 @@ export function createOtariExtension(
       return;
     }
 
-    const [{ registerOtariProvider }, routing] = await Promise.all([
+    const routed = isAtLeast(piVersion, ROUTING_PI_VERSION);
+    const [{ registerOtariProvider }, routing, usual] = await Promise.all([
       import("./provider.js"),
-      isAtLeast(piVersion, ROUTING_PI_VERSION)
-        ? import("./subagent-routing.js")
-        : undefined,
+      routed ? import("./subagent-routing.js") : undefined,
+      routed ? import("./subagent-usual-model.js") : undefined,
     ]);
     registerOtariProvider(pi, config, [], {
       fetch: dependencies.fetch ?? fetch,
@@ -109,6 +109,7 @@ export function createOtariExtension(
     });
     routing?.registerSubagentRouting(pi, config, {
       fetch: dependencies.fetch ?? fetch,
+      usualModel: usual?.usualModel,
     });
     state = { ...state, config };
   };

@@ -42,6 +42,23 @@ describe("request", () => {
     );
   });
 
+  it("sends a body with the method given", async () => {
+    const fetcher = vi.fn(async () => new Response("{}"));
+
+    await request(
+      "https://otari.test/api/v1/x",
+      "tk",
+      new AbortController().signal,
+      fetcher,
+      { a: 1 },
+      "PUT",
+    );
+
+    const [, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.method).toBe("PUT");
+    expect(init.body).toBe('{"a":1}');
+  });
+
   it("aborts a request when the caller's signal aborts", async () => {
     const caller = new AbortController();
     const fetcher = vi.fn(

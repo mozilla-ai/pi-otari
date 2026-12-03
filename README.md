@@ -18,7 +18,7 @@
 ## Requirements
 
 - [Pi](https://pi.dev) 0.81.0 or newer, installed and available as `pi` (older versions can install the package but the extension will remain disabled and show an upgrade message)
-- Node.js 22.19.0 or newer
+- Node.js 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or 26.12.1 or newer, as Tinfoil's SDK for [private inference](#private-inference) requires
 - An Otari workspace API key
 - At least one upstream provider and model enabled in your Otari workspace
 
@@ -86,7 +86,7 @@ The same package is an [omp](https://github.com/oh-my-pi/omp) plugin: omp reads 
    omp login otari
    ```
 
-   This is the same masked API-key prompt as on Pi, not OAuth; the key is stored in omp's credential store and wins over `OTARI_API_KEY`, exactly like Pi's `/login otari`. For CI and containers, set `OTARI_API_KEY` instead.
+   This is the same masked API-key prompt as on Pi, not OAuth; the key is stored in omp's credential store and wins over `OTARI_API_KEY`, exactly like Pi's `/login otari`. For CI and containers, set `OTARI_API_KEY` instead. From omp 19.2.0 the login asks for the region first, and the extension follows the region stored with the key for model discovery as well as for requests, so an EU workspace needs no `OTARI_BASE_URL`.
 
 3. Pick an `otari` model with `/model` and prompt normally. omp discovers the Otari catalog through the extension and shows every authenticated model; there is no `/scoped-models` step. The status line shows `Otari → <model-id>`.
 
@@ -146,11 +146,21 @@ Fetch lets the model send GET requests to arbitrary public URLs, within the work
 
 The extension learns availability from the gateway's tools catalog (`GET {OTARI_BASE_URL}/tools`) whenever the model list refreshes, and Pi's status line shows `Otari → <model-id> · web search · web fetch`, naming each tool while it is offered. A deployment whose catalog route is unreachable, such as a hybrid gateway, is probed optimistically instead: requests keep declaring both tools until the gateway refuses one. When the first request after a refresh that declares a tool is rejected with a 400, 403, or 422, it is retried without the last tool the gateway has not yet accepted (fetch before search), and then without the next, until one attempt succeeds or none is left. The tool dropped just before a success was the problem (no search backend configured, fetch not enabled, the tool not allowed for the workspace, or a gateway too old to know it): it stays off until the next model refresh, and a warning names the gateway's reason. A tool dropped earlier than that is tried again on the next request, so one refused tool never switches off the other. If the same client error survives every retry, it is shown as usual and both tools stay on. Once the gateway has accepted a declaration, later errors never drop that tool.
 
+## Private inference
+
+Otari lists some models as private offerings, served inside a hardware enclave such as [Tinfoil](https://tinfoil.sh)'s, where nothing between Pi and the enclave can read the prompts or the answers, Otari and the provider's own servers included. After `/login otari`, each private offering appears in `/model` as a model of its own, such as `tinfoil:gpt-oss-120b`, marked `TEE` there and in the status line, beside the plain model where Otari serves one.
+
+For these models the extension does not use Otari's chat completions route. It verifies the enclave with Tinfoil's SDK before the first request, checking that the hardware report is signed by AMD or Intel and that the enclave runs the code Tinfoil published, then encrypts each request body for that enclave and sends it through the relay Otari lists for the offering, such as `/api/v1/tinfoil/`. Otari authenticates the key, enforces budgets, and meters the request from the model name and token counts it can see, and Pi decrypts the answer. The enclave is verified once per Pi process and again when its key changes or a request fails.
+
+Pi's own tools, such as reading files and running commands, work as with any model: they run on your machine, and their results travel encrypted. Otari's [web search and web fetch](#web-search-and-web-fetch) are never declared on these models, because Otari cannot run a tool for a request it cannot read.
+
+Otari lists them where it serves the relay and the workspace's organization allows private inference. A deployment that serves the relay but does not list private offerings yet can still be used by naming a model in `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`, which is sent through Tinfoil's relay. The extension speaks Tinfoil's protocol, and leaves out an offering whose protocol it does not. Tinfoil's SDK is loaded only when one of these models is first used.
+
 ## Reasoning levels
 
-Models that Otari discovery marks as reasoning-capable (`reasoning` in the model's `supported_parameters`) expose Pi's `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` reasoning levels. Models without that capability use Pi's conservative non-reasoning default. The extension forwards the selected level unchanged. Pi's default remains `medium` unless the user configures or selects another level.
+Models that Otari discovery marks as reasoning-capable (`reasoning` in the model's `supported_parameters`) expose Pi's `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` reasoning levels. Models without that capability use Pi's conservative non-reasoning default. Pi's default remains `medium` unless the user configures or selects another level.
 
-Otari discovery does not yet provide each model's supported reasoning levels, so the levels exposed for a reasoning model are optimistic: an upstream model may reject a level it does not support. The extension preserves that error without silently retrying at a different level or without reasoning. When the upstream error reports supported values, they appear in Pi's error message.
+Where Otari lists the efforts a model accepts (`reasoning.supported_efforts`), each Pi level is sent as itself if the model takes it, and otherwise as the nearest one it does, the next higher first: for a model that takes `low`, `high` and `max`, `medium` is sent as `high` and `minimal` as `low`. On omp, the efforts offered are the model's own. Where Otari lists none, the selected level is sent unchanged, and a model may reject a level it does not support. The extension preserves that error without silently retrying at a different level or without reasoning. When the upstream error reports supported values, they appear in Pi's error message.
 
 ## Subagent routing
 
@@ -173,16 +183,20 @@ Routing is off by default. Turn it on in Pi's settings, globally in `~/.pi/agent
 }
 ```
 
-`candidates` is optional. Each key is an Otari model id, and each value says what the model is for (or is `null`). Without `candidates`, Otari chooses among its own list for Pi. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
+`candidates` names the models to choose among, at least two. Each key is an Otari model id as `/model` shows it, a catalog id such as `moonshotai/kimi-k3` or one pinned to a provider such as `openai:gpt-5-mini`, and each value says what the model is for (or is `null`). Otari has no list of its own for Pi, so without `candidates` it does not decide, and each subagent starts on its usual model. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
 
-When the parent model's message ends, the extension asks Otari about each single `subagent` launch in it, all at once. It sends the agent name, the task and the parent model, waits at most 3 seconds, and starts the subagent on `otari/<recommended model>`. A thinking level set on the launch's own model, such as `:high`, is kept when the recommended model supports reasoning. A notice shows the choice. If anything fails, such as a timeout, an error from Otari, or a model Pi cannot run, the subagent starts on the model it would have had anyway, and the notice says why.
+When the parent model's message ends, the extension asks Otari about each single `subagent` launch in it, all at once. It sends the agent name, the task, the parent model and the model the launch would have started on, waits at most 3 seconds, and starts the subagent on `otari/<recommended model>`. A thinking level set on the launch's own model, such as `:high`, is kept when the recommended model supports reasoning. A notice shows the choice. If anything fails, such as a timeout, an error from Otari, or a model Pi cannot run, the subagent starts on the model it would have had anyway, and the notice says why.
+
+When a routed subagent ends, the extension tells Otari what it consumed: the token counts pi-subagents reports for it and the model it ran on, never the task or its result. Otari prices those tokens at that model and at the model the launch would have started on, and the **Savings** tab of its dashboard's Routing page adds up the difference. The model a launch would have started on is the launch's own `model`, else the one pi-subagents resolves for the agent: its `subagents.agentOverrides`, the agent's `model:`, `subagents.defaultModel`, then the parent's. The report waits at most 2 seconds and changes nothing about the subagent's result, so a report that fails only leaves that subagent out of the savings.
 
 Limits:
 
 - It needs Pi 0.99.0 or newer, and an Otari API key from `/login otari` or `OTARI_API_KEY`.
 - It needs an Otari gateway that recommends models for Pi ([mozilla-ai/otari#2198](https://github.com/mozilla-ai/otari/issues/2198)), with a decision provider configured. Standalone (self-hosted) deployments serve the route.
-- Only single launches are routed. Workflows, parallel tasks, chains, `/run`, and other launches that do not go through the `subagent` tool call start on their usual model.
+- Only single launches are routed, and only one that names its task: the task is what Otari chooses a model for. A launch with no task starts on its usual model, and a notice says so. Workflows, parallel tasks, chains, `/run`, and other launches that do not go through the `subagent` tool call start on their usual model.
 - Otari is asked when the message ends, before Pi checks each tool call. A launch that Pi or another extension then blocks has already been sent to Otari.
+- A subagent started in the background is reported when its run ends. If Pi closes before that, nothing is reported and it adds nothing to the savings. The same is true of a foreground launch that is detached while it runs.
+- Otari prices a model only under its Otari id. A launch that would have started on another provider's model, such as a parent on `anthropic/claude-opus-5-5`, is counted with no saving, unless Otari lists a model by that same id.
 - The recommended model counts as an explicit model in pi-subagents, so it wins over an agent's own `model:`. An enforced `subagents.modelScope` can still refuse it.
 
 ## Guardrails
@@ -243,7 +257,7 @@ HTTP is accepted only for loopback development endpoints.
 
 ## Privacy and security
 
-Model requests using `otari/*` pass through Otari and the selected upstream provider. Each of those requests carries Pi's session id in an `Otari-Conversation-Id` header, which Otari uses to group a session's requests into one trace. The extension does not maintain its own credential file. When you use `/login otari`, Pi stores the API key in `~/.pi/agent/auth.json`; when you use `OTARI_API_KEY`, the key remains environment-provided. The extension stores no prompts, responses, tool content, or telemetry. Pi persists provider model metadata in its native model store. Discovery rejects redirects and sends the token only to the configured model-discovery endpoint. When discovery returns `404` from a self-hosted gateway, the extension also requests that gateway's public health route on the other API prefix, again without the token. With [subagent routing](#subagent-routing) on, the extension also sends, for each single `subagent` launch in the parent model's messages (even one that is later blocked), the subagent's task, agent name, model ids, Pi's session id and the tool call id to `{OTARI_BASE_URL}/routing/recommend`, with the token and without following redirects. The session id lets Otari relate the launches of one session. A trusted project's `.pi/settings.json` can turn routing on, so trust only projects you would let send subagent tasks to Otari.
+Model requests using `otari/*` pass through Otari and the selected upstream provider. Each of those requests carries Pi's session id in an `Otari-Conversation-Id` header, which Otari uses to group a session's requests into one trace. The extension does not maintain its own credential file. When you use `/login otari`, Pi stores the API key in `~/.pi/agent/auth.json`; when you use `OTARI_API_KEY`, the key remains environment-provided. The extension stores no prompts, responses, tool content, or telemetry. For a [private model](#private-inference), the request body is encrypted for an attested Tinfoil enclave before it leaves Pi, so Otari sees the model name, the output limit, the request's size and timing, and the token counts Tinfoil reports, but not its content. Pi persists provider model metadata in its native model store. Discovery rejects redirects and sends the token only to the configured model-discovery endpoint. When discovery returns `404` from a self-hosted gateway, the extension also requests that gateway's public health route on the other API prefix, again without the token. With [subagent routing](#subagent-routing) on, the extension also sends, for each single `subagent` launch in the parent model's messages (even one that is later blocked), the subagent's task, agent name, model ids, Pi's session id and the tool call id to `{OTARI_BASE_URL}/routing/recommend`, with the token and without following redirects. The session id lets Otari relate the launches of one session. A trusted project's `.pi/settings.json` can turn routing on, so trust only projects you would let send subagent tasks to Otari.
 
 ## Troubleshooting
 
@@ -251,6 +265,8 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **No Otari models in `/model`:** run `/scoped-models`, search for `otari`, enable models, and press <kbd>Ctrl</kbd>+<kbd>S</kbd>. If no models are available there, set `OTARI_MODELS` before starting or restarting Pi.
 - **“Otari returned no models for this workspace”:** discovery succeeded but the workspace has no enabled provider or model. Enable one in Otari, then open `/model` to refresh; until then `/model` lists no Otari models.
 - **Missing credentials:** run `/login otari`, or set `OTARI_API_KEY` before starting or restarting Pi.
+- **`421` naming another host:** that key belongs to the otari.ai region the message names, and this deployment refuses it before it routes the request. Log in with a key from the workspace's own region. A key minted in one region never works in the other, and each region is a separate account with its own wallet.
+- **`402` insufficient funds:** the workspace's account has no credit left for a request the deployment pays for. Add funds at the address the error names. On otari.ai the two regions bill separate accounts, so a balance in one does not cover the other.
 - **401/403:** Otari rejected the key used for discovery. Run `/login otari` with a valid replacement key, or set `OTARI_API_KEY` and restart Pi; then confirm workspace access. One possible cause is a stale key saved with `/login otari`, which takes precedence over `OTARI_API_KEY`; run `/logout otari` to fall back to the environment variable. The cached model list stays in place until the key is fixed.
 - **Unknown model:** the selected provider or model is not enabled in your Otari workspace. Enable it in Otari, refresh the provider, or select a different Otari model in Pi.
 - **Cost still looks like an estimate:** the response carried no `usage.cost_usd`. Check that the gateway is recent enough to report inline cost, that the model has a price, and that the stream completed. The extension does not look up a failed or interrupted stream afterwards.
@@ -261,6 +277,8 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **“hosted model discovery is unavailable”:** The hosted `/models` endpoint returned `404` or `405`. No public catalog fallback is supported. Retry discovery when the service is available; if the error persists, contact the Otari service operator.
 - **“Otari model discovery returned HTTP 404 … Set OTARI_BASE_URL=…”:** `OTARI_BASE_URL` has the wrong API prefix for that gateway. Set it to the URL shown and restart Pi. Otari 0.6.0 and newer serve `/api/v1`; older gateways served `/v1`.
 - **“Could not refresh otari; showing cached models”:** this is Pi's summary. The extension's own warning next to it has the cause and, where possible, the fix.
+- **`403` `private_inference_not_allowed`:** the workspace's organization has private inference turned off. Ask an organization admin to allow it, or select a model without `TEE`.
+- **A `tinfoil:` model fails before any answer, naming attestation or verification:** Tinfoil's SDK could not verify the enclave, so nothing was sent. Check that `https://atc.tinfoil.sh` is reachable from your machine and retry; the next request verifies again.
 - **Models listed that no longer exist, or new ones missing:** the list is a cache. Open `/model` to refresh it. See [The model list is a cache](#the-model-list-is-a-cache).
 
 ## Contributing

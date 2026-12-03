@@ -1,6 +1,19 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import type { ModelCost, OtariModel } from "./types.js";
 
+/** The instance Otari's Tinfoil relay serves: it reads every request as `tinfoil:<model>`. */
+const PRIVATE_PREFIX = "tinfoil:";
+
+/** Whether `id` is served privately, through Otari's Tinfoil relay. */
+export function isPrivateModel(id: string): boolean {
+  return id.startsWith(PRIVATE_PREFIX) && id.length > PRIVATE_PREFIX.length;
+}
+
+/** The model name the enclave and the relay expect: the id without its prefix. */
+export function privateModelName(id: string): string {
+  return id.slice(PRIVATE_PREFIX.length);
+}
+
 /** Conservative fallbacks for models whose metadata omits these limits. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_TOKENS = 16_384;
@@ -14,6 +27,40 @@ export const THINKING_LEVEL_MAP = {
   xhigh: "xhigh",
   max: "max",
 } as const;
+
+/** Pi's thinking levels, lowest first. */
+const THINKING_LEVELS = Object.keys(THINKING_LEVEL_MAP) as Array<
+  keyof typeof THINKING_LEVEL_MAP
+>;
+
+function parseEfforts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const efforts = value.filter(
+    (effort): effort is string => typeof effort === "string",
+  );
+  return efforts.length > 0 ? efforts : undefined;
+}
+
+/**
+ * Pi's thinking levels mapped onto the efforts a model accepts: each level as
+ * itself where the model takes it, else the nearest it does take, the next
+ * higher first. A model that names none of Pi's levels, or whose efforts Otari
+ * does not list, is sent each level unchanged.
+ */
+export function thinkingLevelMapFor(
+  efforts: readonly string[] | undefined,
+): Record<keyof typeof THINKING_LEVEL_MAP, string> {
+  const accepted = THINKING_LEVELS.filter((level) => efforts?.includes(level));
+  if (accepted.length === 0) return { ...THINKING_LEVEL_MAP };
+  const mapped = {} as Record<keyof typeof THINKING_LEVEL_MAP, string>;
+  THINKING_LEVELS.forEach((level, index) => {
+    const higher = accepted.find(
+      (effort) => THINKING_LEVELS.indexOf(effort) >= index,
+    );
+    mapped[level] = higher ?? (accepted.at(-1) as string);
+  });
+  return mapped;
+}
 
 /**
  * OpenAI wire settings for every Otari model: Otari routes to backends that
@@ -95,17 +142,64 @@ function parseModality(value: unknown): Array<"text" | "image"> | undefined {
     : undefined;
 }
 
-function parseStandardEntry(value: unknown): OtariModel | undefined {
+/** The private protocols this extension speaks: Tinfoil's, through its SDK. */
+const SUPPORTED_PRIVATE_PROTOCOLS = new Set(["ehbp"]);
+
+/**
+ * The private offerings Otari lists for a model, each as a model of its own
+ * under its selector, priced as the offering is. A protocol the extension
+ * cannot speak is left out.
+ */
+function parsePrivateOfferings(
+  item: Record<string, unknown>,
+  base: OtariModel,
+): OtariModel[] {
+  if (!Array.isArray(item.private_inference)) return [];
+  return item.private_inference.flatMap((value) => {
+    const offering = record(value);
+    if (
+      !offering ||
+      typeof offering.selector !== "string" ||
+      typeof offering.protocol !== "string" ||
+      typeof offering.relay !== "string" ||
+      typeof offering.model !== "string" ||
+      !SUPPORTED_PRIVATE_PROTOCOLS.has(offering.protocol) ||
+      !offering.relay.startsWith("/")
+    )
+      return [];
+    return [
+      {
+        ...base,
+        id: offering.selector.trim(),
+        cost: parseCost(record(offering.pricing)) ?? base.cost,
+        private: {
+          protocol: offering.protocol,
+          relay: offering.relay,
+          model: offering.model,
+        },
+      },
+    ];
+  });
+}
+
+function parseStandardEntry(value: unknown): OtariModel[] {
   const item = record(value);
-  if (!item || typeof item.id !== "string" || item.id.trim() === "")
-    return undefined;
+  if (!item || typeof item.id !== "string" || item.id.trim() === "") return [];
+  const model = parseStandardModel(item);
+  const privateModels = parsePrivateOfferings(item, model);
+  // A model only private offerings serve fails as a plain request, so only its private ones are offered.
+  return item.private_only === true ? privateModels : [model, ...privateModels];
+}
+
+function parseStandardModel(item: Record<string, unknown>): OtariModel {
   return {
-    id: item.id.trim(),
+    id: (item.id as string).trim(),
     name:
       typeof item.name === "string" && item.name.trim()
         ? item.name.trim()
         : undefined,
     reasoning: parseReasoning(item),
+    reasoningEfforts: parseEfforts(record(item.reasoning)?.supported_efforts),
     input:
       parseInput(item.input_modalities) ??
       parseInput(record(item.architecture)?.input_modalities) ??
@@ -121,9 +215,7 @@ export function parseStandardModelList(value: unknown): OtariModel[] {
   const root = record(value);
   if (!root || !Array.isArray(root.data))
     throw new Error("Model response must contain a data array");
-  const models = root.data
-    .map(parseStandardEntry)
-    .filter((item): item is OtariModel => item !== undefined);
+  const models = root.data.flatMap(parseStandardEntry);
   if (root.data.length > 0 && models.length === 0) {
     throw new Error("Model response contains no valid model entries");
   }
@@ -141,9 +233,11 @@ type ProviderChatModelConfig = Extract<
 >;
 
 export function toProviderModel(model: OtariModel): ProviderChatModelConfig {
+  const name = model.name ?? model.id;
   return {
     id: model.id,
-    name: model.name ?? model.id,
+    // The same mark Otari's dashboard puts on these requests.
+    name: model.private || isPrivateModel(model.id) ? `${name} · TEE` : name,
     reasoning: model.reasoning ?? false,
     input: model.input ?? ["text"],
     cost: model.cost ?? ZERO_COST,

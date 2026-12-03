@@ -31,6 +31,16 @@ describe("readRoutingSettings", () => {
     );
   });
 
+  it("takes a model by its catalog id", () => {
+    const candidates = {
+      "moonshotai/kimi-k3": "Hard reasoning.",
+      "alibaba/qwen3.8-flash": null,
+    };
+    expect(readRoutingSettings(routing({ enabled: true, candidates }))).toEqual(
+      { enabled: true, candidates },
+    );
+  });
+
   it.each([
     ["enabled is not a boolean", { enabled: "yes" }, "enabled"],
     ["candidates is not an object", { enabled: true, candidates: [] }, "map"],
@@ -56,6 +66,14 @@ describe("readRoutingSettings", () => {
         candidates: { "openai:gpt-5-mini": null, sonnet: null },
       },
       '"sonnet"',
+    ],
+    [
+      "a name with no vendor",
+      {
+        enabled: true,
+        candidates: { "openai:gpt-5-mini": null, "/kimi-k3": null },
+      },
+      '"/kimi-k3"',
     ],
     [
       "a description that is not text",

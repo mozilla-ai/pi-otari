@@ -144,9 +144,7 @@ async function runStream(fetcher: typeof fetch) {
     new Set(["test-model"]),
     delegateThatFetches(),
   )(
-    // SAFETY: the delegate ignores the model and transcript, so only the
-    // declared types matter here.
-    {} as Model<"openai-completions">,
+    { id: "test-model" } as Model<"openai-completions">,
     {} as TranscriptContext,
     { fetch: fetcher },
   );

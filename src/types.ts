@@ -14,15 +14,29 @@ export interface ModelCost {
   cacheWrite: number;
 }
 
+/** How a client reaches a private offering, as Otari lists it. */
+export interface PrivateRoute {
+  /** How the client encrypts for the enclave: `ehbp` for Tinfoil. */
+  protocol: string;
+  /** Otari's relay for it, as an absolute path such as `/api/v1/tinfoil/`. */
+  relay: string;
+  /** The model as the provider names it. */
+  model: string;
+}
+
 export interface OtariModel {
   id: string;
   name?: string;
   reasoning?: boolean;
+  /** The reasoning efforts the model accepts, as Otari lists them; unset where Otari does not know. */
+  reasoningEfforts?: string[];
   input?: Array<"text" | "image">;
   contextWindow?: number;
   maxTokens?: number;
   cost?: ModelCost;
   source: ModelSource;
+  /** Set for a private offering: requests go to its relay, encrypted for an attested enclave. */
+  private?: PrivateRoute;
 }
 
 export interface OtariConfig {

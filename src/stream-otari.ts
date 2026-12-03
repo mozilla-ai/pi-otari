@@ -7,6 +7,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
+import { createPrivateFetch, privateRouteFor } from "./private-inference.js";
 import { observeServedResponses } from "./served-response.js";
 import {
   type Catalog,
@@ -46,7 +47,7 @@ function describeReasoningRejection(
 ): string {
   return [
     `Otari model "${model.id}" rejected reasoning level "${level}".`,
-    "Otari does not currently expose this model's supported reasoning levels. Try another level or disable reasoning.",
+    "Otari did not list this level among the model's, or the model refused it anyway. Try another level or disable reasoning.",
     message,
   ].join("\n\n");
 }
@@ -116,6 +117,18 @@ export function withSettledCost(
   };
 }
 
+const privateFetches = new Map<string, typeof fetch>();
+
+/** One private fetch per Otari deployment, so its enclave is verified once. */
+function sharedPrivateFetch(relayUrl: string): typeof fetch {
+  let found = privateFetches.get(relayUrl);
+  if (!found) {
+    found = createPrivateFetch(relayUrl);
+    privateFetches.set(relayUrl, found);
+  }
+  return found;
+}
+
 /** The host's OpenAI-compatible stream that Otari requests are sent through. */
 export type OtariDelegateStream = (
   model: Model<"openai-completions">,
@@ -133,11 +146,17 @@ export type OtariDelegateStream = (
  * Every request's response is also read for what the host's client drops:
  * Otari's settled cost, which replaces the catalog estimate on the finished
  * message.
+ *
+ * A `tinfoil:` model is sent to Otari's Tinfoil relay instead, with the
+ * bare model name and through `privateFetch`, which encrypts the body for an
+ * attested enclave. Gateway tools are not declared on it: Otari cannot run a
+ * tool for a request it cannot read.
  */
 export function createStreamOtari(
   catalog: Catalog,
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
+  privateFetch: (relayUrl: string) => typeof fetch = sharedPrivateFetch,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -146,12 +165,19 @@ export function createStreamOtari(
   ) {
     const stream = createAssistantMessageEventStream();
     const openAIModel = model as Model<"openai-completions">;
-    // Per request, so a cost is only ever applied to its own message.
+    const route = privateRouteFor(openAIModel.id, openAIModel.baseUrl);
+    const requestModel: Model<"openai-completions"> = route
+      ? { ...openAIModel, id: route.model, baseUrl: route.relayUrl }
+      : openAIModel;
+    const inner = route
+      ? privateFetch(route.relayUrl)
+      : wrapFetch
+        ? wrapFetch(options?.fetch ?? fetch)
+        : (options?.fetch ?? fetch);
     let settledCost: number | undefined;
-    const inner = options?.fetch ?? fetch;
     const streamOptions: SimpleStreamOptions = {
       ...options,
-      fetch: observeServedResponses(wrapFetch ? wrapFetch(inner) : inner, {
+      fetch: observeServedResponses(inner, {
         onCost: (costUsd) => {
           settledCost = costUsd;
         },
@@ -161,7 +187,7 @@ export function createStreamOtari(
     (async () => {
       try {
         const attempt = delegate(
-          openAIModel,
+          requestModel,
           context,
           withConversationId(streamOptions),
         );

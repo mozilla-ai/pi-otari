@@ -5,3 +5,13 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      # Pi and omp each release their packages in lockstep. Bumping one alone
+      # (say pi-coding-agent without pi-ai) installs a second copy of the
+      # shared packages, and typecheck fails on the duplicated types.
+      pi:
+        patterns:
+          - "@earendil-works/*"
+      omp:
+        patterns:
+          - "@oh-my-pi/*"

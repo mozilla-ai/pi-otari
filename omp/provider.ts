@@ -9,6 +9,7 @@ import {
   createProviderCore,
   type ProviderDependencies,
 } from "../src/provider-core.js";
+import { parseStoredKey } from "../src/stored-key.js";
 import {
   createStreamOtari,
   type OtariDelegateStream,
@@ -49,6 +50,16 @@ const ompOpenAICompletions = ((
     options,
   )) as unknown as OtariDelegateStream;
 
+/** omp's efforts the model accepts, or all of them where Otari does not say. */
+function supportedEfforts(
+  accepted: readonly string[] | undefined,
+): typeof THINKING_EFFORTS {
+  const supported = THINKING_EFFORTS.filter((effort) =>
+    accepted?.includes(effort),
+  );
+  return supported.length > 0 ? supported : THINKING_EFFORTS;
+}
+
 function toOmpModel(model: OtariModel): ProviderModelConfig {
   // Field-by-field from the shared mapper: its return type carries Pi's
   // compat unions, which do not assign to omp's ProviderModelConfig.
@@ -65,7 +76,12 @@ function toOmpModel(model: OtariModel): ProviderModelConfig {
     // Otari accepts Pi's thinking levels by name; omp's "effort" mode maps
     // the selected level onto the request's reasoning_effort unchanged.
     ...(base.reasoning
-      ? { thinking: { mode: "effort" as const, efforts: THINKING_EFFORTS } }
+      ? {
+          thinking: {
+            mode: "effort" as const,
+            efforts: supportedEfforts(model.reasoningEfforts),
+          },
+        }
       : {}),
   };
 }
@@ -86,8 +102,10 @@ export function registerOtariProvider(
   dependencies: ProviderDependencies = {},
 ): OmpOtariProvider {
   const core = createProviderCore(config, models, dependencies);
-  const credential = (apiKey: string | undefined) =>
-    apiKey && apiKey !== API_KEY_ENV ? apiKey : config.token;
+  // omp's region login stores `{ token, baseUrl }`, and a key only works in the
+  // region that minted it, so discovery follows the stored deployment.
+  const stored = (apiKey: string | undefined) =>
+    parseStoredKey(apiKey && apiKey !== API_KEY_ENV ? apiKey : config.token);
   pi.registerProvider("otari", {
     baseUrl: config.baseUrl,
     // Environment variable name, not a literal key. Because oauth is set, a
@@ -114,11 +132,16 @@ export function registerOtariProvider(
       },
     },
     models: core.staticModels.map(toOmpModel),
-    fetchDynamicModels: async (apiKey) =>
-      (await core.discover(credential(apiKey))).map(toOmpModel),
+    fetchDynamicModels: async (apiKey) => {
+      const key = stored(apiKey);
+      return (await core.discover(key?.token, key?.baseUrl)).map(toOmpModel);
+    },
   });
 
   return {
-    seedCatalog: (apiKey) => core.seedCatalog(credential(apiKey)),
+    seedCatalog: (apiKey) => {
+      const key = stored(apiKey);
+      return core.seedCatalog(key?.token, key?.baseUrl);
+    },
   };
 }
