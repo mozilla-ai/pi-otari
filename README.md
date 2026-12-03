@@ -167,7 +167,7 @@ Routing is off by default. Turn it on in Pi's settings, globally in `~/.pi/agent
 }
 ```
 
-`candidates` is optional. Each key is an Otari model id as `/model` shows it, a catalog id such as `moonshotai/kimi-k3` or one pinned to a provider such as `openai:gpt-5-mini`, and each value says what the model is for (or is `null`). Without `candidates`, Otari chooses among its own list for Pi. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
+`candidates` names the models to choose among, at least two. Each key is an Otari model id as `/model` shows it, a catalog id such as `moonshotai/kimi-k3` or one pinned to a provider such as `openai:gpt-5-mini`, and each value says what the model is for (or is `null`). Otari has no list of its own for Pi, so without `candidates` it does not decide, and each subagent starts on its usual model. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
 
 When the parent model's message ends, the extension asks Otari about each single `subagent` launch in it, all at once. It sends the agent name, the task, the parent model and the model the launch would have started on, waits at most 3 seconds, and starts the subagent on `otari/<recommended model>`. A thinking level set on the launch's own model, such as `:high`, is kept when the recommended model supports reasoning. A notice shows the choice. If anything fails, such as a timeout, an error from Otari, or a model Pi cannot run, the subagent starts on the model it would have had anyway, and the notice says why.
 
