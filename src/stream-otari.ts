@@ -8,6 +8,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
 import { createPrivateFetch, privateRouteFor } from "./private-inference.js";
+import { observeServedResponses } from "./served-response.js";
 import {
   type Catalog,
   describeStale,
@@ -98,6 +99,24 @@ export function withConversationId(
   };
 }
 
+/**
+ * Replace the catalog estimate with the cost Otari settled the request at.
+ * Otari reports one figure, gateway tool charges included, so it becomes the
+ * total; the per-kind fields stay the catalog estimate Pi documents them as.
+ */
+export function withSettledCost(
+  message: AssistantMessage,
+  costUsd: number,
+): AssistantMessage {
+  return {
+    ...message,
+    usage: {
+      ...message.usage,
+      cost: { ...message.usage.cost, total: costUsd, totalFromProvider: true },
+    },
+  };
+}
+
 const privateFetches = new Map<string, typeof fetch>();
 
 /** One private fetch per Otari deployment, so its enclave is verified once. */
@@ -124,6 +143,10 @@ export type OtariDelegateStream = (
  * `wrapFetch`, when given, decorates the fetch the delegate uses for each
  * request; the provider uses it to declare Otari's gateway-run tools.
  *
+ * Every request's response is also read for what the host's client drops:
+ * Otari's settled cost, which replaces the catalog estimate on the finished
+ * message.
+ *
  * A `tinfoil:` model is sent to Otari's Tinfoil relay instead, with the
  * bare model name and through `privateFetch`, which encrypts the body for an
  * attested enclave. Gateway tools are not declared on it: Otari cannot run a
@@ -146,11 +169,20 @@ export function createStreamOtari(
     const requestModel: Model<"openai-completions"> = route
       ? { ...openAIModel, id: route.model, baseUrl: route.relayUrl }
       : openAIModel;
-    const streamOptions: SimpleStreamOptions | undefined = route
-      ? { ...options, fetch: privateFetch(route.relayUrl) }
+    const inner = route
+      ? privateFetch(route.relayUrl)
       : wrapFetch
-        ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
-        : options;
+        ? wrapFetch(options?.fetch ?? fetch)
+        : (options?.fetch ?? fetch);
+    let settledCost: number | undefined;
+    const streamOptions: SimpleStreamOptions = {
+      ...options,
+      fetch: observeServedResponses(inner, {
+        onCost: (costUsd) => {
+          settledCost = costUsd;
+        },
+      }),
+    };
 
     (async () => {
       try {
@@ -160,6 +192,13 @@ export function createStreamOtari(
           withConversationId(streamOptions),
         );
         for await (const event of attempt) {
+          if (event.type === "done" && settledCost !== undefined) {
+            stream.push({
+              ...event,
+              message: withSettledCost(event.message, settledCost),
+            });
+            continue;
+          }
           if (event.type !== "error") {
             stream.push(event);
             continue;

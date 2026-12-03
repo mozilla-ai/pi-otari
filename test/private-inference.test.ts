@@ -175,7 +175,11 @@ function capture() {
 describe("createStreamOtari for a private model", () => {
   it("sends the bare model to the relay through the private fetch, without gateway tools", async () => {
     const { calls, delegate } = capture();
-    const privateFetch = (async () => new Response("{}")) as typeof fetch;
+    let privateCalls = 0;
+    const privateFetch = (async () => {
+      privateCalls += 1;
+      return new Response("{}");
+    }) as typeof fetch;
     let wrapped = 0;
     const stream = createStreamOtari(
       new Set(),
@@ -196,7 +200,10 @@ describe("createStreamOtari for a private model", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].model.id).toBe("gpt-oss-120b");
     expect(calls[0].model.baseUrl).toBe(`${BASE}/tinfoil`);
-    expect(calls[0].options?.fetch).toBe(privateFetch);
+    await calls[0].options?.fetch?.(`${RELAY}/chat/completions`, {
+      method: "POST",
+    });
+    expect(privateCalls).toBe(1);
     expect(wrapped).toBe(0);
   });
 
