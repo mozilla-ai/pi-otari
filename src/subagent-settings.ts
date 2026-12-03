@@ -17,13 +17,12 @@ const MAX_DESCRIPTION_LENGTH = 1024;
 
 const SETTING = "otari.subagentRouting";
 
+// A model as a request names it: a catalog id, `<vendor>/<model>`, or one
+// pinned to a provider, `<provider>:<model>`. The pattern is Otari's own.
+const MODEL_ID = /^[^:/\s]+[:/]\S+$/;
+
 function isModelId(name: string): boolean {
-  const separator = name.indexOf(":");
-  return (
-    separator > 0 &&
-    name.slice(0, separator).trim() !== "" &&
-    name.slice(separator + 1).trim() !== ""
-  );
+  return MODEL_ID.test(name);
 }
 
 function readCandidates(value: unknown): Candidates {
@@ -43,7 +42,7 @@ function readCandidates(value: unknown): Candidates {
   for (const [name, description] of entries) {
     if (!isModelId(name) || name.length > MAX_NAME_LENGTH) {
       throw new ConfigError(
-        `${SETTING}.candidates must name each model by its Otari id ('<provider>:<model>'), not ${JSON.stringify(name)}.`,
+        `${SETTING}.candidates must name each model by its Otari id ('<vendor>/<model>' or '<provider>:<model>'), not ${JSON.stringify(name)}.`,
       );
     }
     if (description !== null && typeof description !== "string") {
