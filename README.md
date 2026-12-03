@@ -167,7 +167,7 @@ Routing is off by default. Turn it on in Pi's settings, globally in `~/.pi/agent
 }
 ```
 
-`candidates` is optional. Each key is an Otari model id, and each value says what the model is for (or is `null`). Without `candidates`, Otari chooses among its own list for Pi. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
+`candidates` is optional. Each key is an Otari model id as `/model` shows it, a catalog id such as `moonshotai/kimi-k3` or one pinned to a provider such as `openai:gpt-5-mini`, and each value says what the model is for (or is `null`). Without `candidates`, Otari chooses among its own list for Pi. Models that Pi cannot run, because discovery did not list them or there is no credential, are left out of the request.
 
 When the parent model's message ends, the extension asks Otari about each single `subagent` launch in it, all at once. It sends the agent name, the task, the parent model and the model the launch would have started on, waits at most 3 seconds, and starts the subagent on `otari/<recommended model>`. A thinking level set on the launch's own model, such as `:high`, is kept when the recommended model supports reasoning. A notice shows the choice. If anything fails, such as a timeout, an error from Otari, or a model Pi cannot run, the subagent starts on the model it would have had anyway, and the notice says why.
 
@@ -180,7 +180,7 @@ Limits:
 - Only single launches are routed. Workflows, parallel tasks, chains, `/run`, and other launches that do not go through the `subagent` tool call start on their usual model.
 - Otari is asked when the message ends, before Pi checks each tool call. A launch that Pi or another extension then blocks has already been sent to Otari.
 - A subagent started in the background returns before it has consumed anything, so what it consumed is not reported and it adds nothing to the savings.
-- Otari prices a model only under its Otari id. A launch that would have started on another provider's model, such as a parent on `anthropic/claude-opus-5-5`, is counted with no saving.
+- Otari prices a model only under its Otari id. A launch that would have started on another provider's model, such as a parent on `anthropic/claude-opus-5-5`, is counted with no saving, unless Otari lists a model by that same id.
 - The recommended model counts as an explicit model in pi-subagents, so it wins over an agent's own `model:`. An enforced `subagents.modelScope` can still refuse it.
 
 ## Guardrails
