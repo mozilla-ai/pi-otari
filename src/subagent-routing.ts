@@ -61,8 +61,19 @@ type Decision =
 
 const SKIP: Decision = { kind: "skip" };
 
+/**
+ * The model pi-subagents would start `agent` on when the launch names none,
+ * or undefined where nothing says.
+ */
+export type UsualModel = (
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  agent: string,
+) => Promise<string | undefined>;
+
 export interface SubagentRoutingDependencies {
   fetch: Fetcher;
+  usualModel?: UsualModel;
 }
 
 /**
@@ -151,6 +162,32 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/**
+ * The model the launch would start on without a recommendation, which is
+ * what Otari prices the saving against: the launch's own, else the one the
+ * agent is configured with. Null leaves Otari with the parent's model.
+ */
+async function wouldStartOn(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  dependencies: SubagentRoutingDependencies,
+  input: Record<string, unknown>,
+): Promise<string | null> {
+  let model: unknown = input.model;
+  if (typeof model !== "string") {
+    try {
+      model = await dependencies.usualModel?.(pi, ctx, String(input.agent));
+    } catch {
+      return null;
+    }
+  }
+  return typeof model === "string" &&
+    model !== "" &&
+    model.length <= MAX_MODEL_CHARS
+    ? model
+    : null;
+}
+
 /** What one finished launch consumed, as Otari's outcome route takes it. */
 function usageLine(details: unknown, startedOn: string) {
   const results = (details as { results?: unknown } | undefined)?.results;
@@ -187,6 +224,7 @@ function usageLine(details: unknown, startedOn: string) {
 
 /** Ask Otari for the model, or throw an error whose message says why not. */
 async function recommend(
+  pi: ExtensionAPI,
   ctx: ExtensionContext,
   config: OtariConfig,
   dependencies: SubagentRoutingDependencies,
@@ -195,7 +233,7 @@ async function recommend(
   input: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<Decision> {
-  const requested = typeof input.model === "string" ? input.model : null;
+  const requested = await wouldStartOn(pi, ctx, dependencies, input);
   const response = await request(
     `${config.baseUrl}/routing/recommend`,
     token,
@@ -210,8 +248,7 @@ async function recommend(
       parent_model: ctx.model
         ? `${ctx.model.provider}/${ctx.model.id}`
         : "unknown",
-      requested_model:
-        requested && requested.length <= MAX_MODEL_CHARS ? requested : null,
+      requested_model: requested,
       ...(candidates ? { candidates } : {}),
     },
   );
@@ -339,7 +376,16 @@ export function registerSubagentRouting(
       const ready = await until(setup, signal);
       if (ready.kind !== "ready") return ready;
       return await until(
-        recommend(ctx, config, dependencies, ready, toolCallId, input, signal),
+        recommend(
+          pi,
+          ctx,
+          config,
+          dependencies,
+          ready,
+          toolCallId,
+          input,
+          signal,
+        ),
         signal,
       );
     } catch (error) {
