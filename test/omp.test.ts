@@ -6,10 +6,11 @@ import type { Catalog } from "../src/staleness.js";
 import type { OtariConfig, RuntimeState } from "../src/types.js";
 
 // omp's pi-ai needs Bun at import time; the provider only uses these two.
+// THINKING_EFFORTS matches omp's own list, max included.
 const streamSimple = vi.hoisted(() => vi.fn());
 vi.mock("@oh-my-pi/pi-ai", () => ({
   streamSimple,
-  THINKING_EFFORTS: ["minimal", "low", "medium", "high", "xhigh"],
+  THINKING_EFFORTS: ["minimal", "low", "medium", "high", "xhigh", "max"],
 }));
 
 const config: OtariConfig = {
@@ -52,6 +53,41 @@ describe("omp provider", () => {
       maxTokensField: "max_tokens",
       supportsDeveloperRole: false,
     });
+  });
+
+  it("makes omp send off as the lowest effort for a model Otari lists without none", () => {
+    const registerProvider = vi.fn();
+    const pi = { registerProvider } as unknown as ExtensionAPI;
+    registerOtariProvider(
+      pi,
+      config,
+      [
+        {
+          id: "amazon/ergo-1.0",
+          reasoning: true,
+          reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+          source: "standard",
+        },
+        {
+          id: "x/switchable",
+          reasoning: true,
+          reasoningEfforts: ["none", "low", "medium", "high"],
+          source: "standard",
+        },
+        { id: "x/unlisted", reasoning: true, source: "standard" },
+      ],
+      { catalog: new Set() },
+    );
+    const [ergo, switchable, unlisted] =
+      (registerProvider.mock.calls[0][1] as ProviderConfig).models ?? [];
+
+    expect(ergo?.thinking).toEqual({
+      mode: "effort",
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+      requiresEffort: true,
+    });
+    expect(switchable?.thinking?.requiresEffort).toBeUndefined();
+    expect(unlisted?.thinking?.requiresEffort).toBeUndefined();
   });
 
   it("streams through omp's openai-completions transport with the key omp resolved", () => {

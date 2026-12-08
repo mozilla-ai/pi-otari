@@ -4,7 +4,11 @@ import type {
   ProviderConfig,
   ProviderModelConfig,
 } from "@oh-my-pi/pi-coding-agent";
-import { OTARI_COMPAT, toProviderModel } from "../src/model-mapper.js";
+import {
+  OTARI_COMPAT,
+  requiresReasoningEffort,
+  toProviderModel,
+} from "../src/model-mapper.js";
 import {
   createProviderCore,
   type ProviderDependencies,
@@ -74,12 +78,17 @@ function toOmpModel(model: OtariModel): ProviderModelConfig {
     maxTokens: base.maxTokens,
     compat: OTARI_COMPAT,
     // Otari accepts Pi's thinking levels by name; omp's "effort" mode maps
-    // the selected level onto the request's reasoning_effort unchanged.
+    // the selected level onto the request's reasoning_effort unchanged. For a
+    // model that cannot stop reasoning, requiresEffort makes omp send
+    // thinking-off as the lowest of these efforts instead of omitting it.
     ...(base.reasoning
       ? {
           thinking: {
             mode: "effort" as const,
             efforts: supportedEfforts(model.reasoningEfforts),
+            ...(requiresReasoningEffort(model.reasoningEfforts)
+              ? { requiresEffort: true }
+              : {}),
           },
         }
       : {}),

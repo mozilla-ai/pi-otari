@@ -1,4 +1,9 @@
-import type { Model, Provider } from "@earendil-works/pi-ai";
+import {
+  clampThinkingLevel,
+  getSupportedThinkingLevels,
+  type Model,
+  type Provider,
+} from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { loadOtariConfig } from "../src/config.js";
@@ -115,6 +120,47 @@ describe("registerOtariProvider", () => {
     });
     expect(provider.getModels()[1]?.thinkingLevelMap).toBeUndefined();
     expect(JSON.stringify(provider)).not.toContain(config.token);
+  });
+
+  it("hides off in Pi for a model Otari lists without none", () => {
+    const pi = fakePi();
+    registerOtariProvider(pi, config, [
+      {
+        id: "amazon/ergo-1.0",
+        reasoning: true,
+        reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+        source: "standard",
+      },
+      {
+        id: "x/switchable",
+        reasoning: true,
+        reasoningEfforts: ["none", "low", "medium", "high"],
+        source: "standard",
+      },
+    ]);
+
+    const [ergo, switchable] = registeredProvider(pi).getModels();
+    expect(getSupportedThinkingLevels(ergo)).toEqual([
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    // A model that always reasons has no off, so a session left at off
+    // moves to minimal, which is sent as the model's lowest effort (low).
+    expect(clampThinkingLevel(ergo, "off")).toBe("minimal");
+    expect(ergo.thinkingLevelMap?.minimal).toBe("low");
+    expect(getSupportedThinkingLevels(switchable)).toEqual([
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
   });
 
   describe("login", () => {

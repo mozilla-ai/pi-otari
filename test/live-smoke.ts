@@ -9,7 +9,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import {
+  type AssistantMessage,
+  getSupportedThinkingLevels,
+} from "@earendil-works/pi-ai";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -34,6 +37,7 @@ type LiveThinkingLevel = keyof typeof THINKING_LEVEL_MAP;
 /** Fields the extension takes from Otari's entry rather than defaulting. */
 const CAPABILITY_FIELDS = [
   "reasoning",
+  "reasoningEfforts",
   "input",
   "contextWindow",
   "maxTokens",
@@ -287,7 +291,7 @@ async function main(): Promise<void> {
           note(`${listed.length} models listed, including ${model}`);
           note(`capability fields from Otari: ${await capabilityFields()}`);
           note(
-            `registered in Pi as: reasoning ${selected.reasoning ? "on" : "off"}, input ${selected.input.join("+")}, context ${selected.contextWindow}, max output ${selected.maxTokens}`,
+            `registered in Pi as: reasoning ${selected.reasoning ? `on (${getSupportedThinkingLevels(selected).join(", ")})` : "off"}, input ${selected.input.join("+")}, context ${selected.contextWindow}, max output ${selected.maxTokens}`,
           );
           return selected;
         },

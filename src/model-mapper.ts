@@ -42,14 +42,31 @@ function parseEfforts(value: unknown): string[] | undefined {
 }
 
 /**
+ * Whether a model cannot stop reasoning: Otari lists efforts for it that
+ * include at least one of Pi's levels but not `none`. A list naming none of
+ * Pi's levels says nothing either way, so it keeps off.
+ */
+export function requiresReasoningEffort(
+  efforts: readonly string[] | undefined,
+): boolean {
+  return (
+    efforts !== undefined &&
+    !efforts.includes("none") &&
+    THINKING_LEVELS.some((level) => efforts.includes(level))
+  );
+}
+
+/**
  * Pi's thinking levels mapped onto the efforts a model accepts: each level as
  * itself where the model takes it, else the nearest it does take, the next
  * higher first. A model that names none of Pi's levels, or whose efforts Otari
- * does not list, is sent each level unchanged.
+ * does not list, is sent each level unchanged. A model that cannot stop
+ * reasoning maps off to null: Pi hides off and moves a session at off to
+ * minimal, which is sent as the lowest effort the model takes.
  */
 export function thinkingLevelMapFor(
   efforts: readonly string[] | undefined,
-): Record<keyof typeof THINKING_LEVEL_MAP, string> {
+): { off?: null } & Record<keyof typeof THINKING_LEVEL_MAP, string> {
   const accepted = THINKING_LEVELS.filter((level) => efforts?.includes(level));
   if (accepted.length === 0) return { ...THINKING_LEVEL_MAP };
   const mapped = {} as Record<keyof typeof THINKING_LEVEL_MAP, string>;
@@ -59,7 +76,7 @@ export function thinkingLevelMapFor(
     );
     mapped[level] = higher ?? (accepted.at(-1) as string);
   });
-  return mapped;
+  return requiresReasoningEffort(efforts) ? { off: null, ...mapped } : mapped;
 }
 
 /**

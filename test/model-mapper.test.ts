@@ -228,6 +228,7 @@ describe("thinking levels a model accepts", () => {
       max: "max",
     });
     expect(thinkingLevelMapFor(["low", "medium", "high"])).toEqual({
+      off: null,
       minimal: "low",
       low: "low",
       medium: "medium",
