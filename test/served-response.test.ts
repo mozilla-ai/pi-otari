@@ -11,10 +11,6 @@ function servedHeaders(
 ): Record<string, string> {
   return {
     "content-type": "text/event-stream",
-    "otari-provider": "openai",
-    "otari-model": "gpt-5-mini",
-    "otari-fallback": "false",
-    "otari-attempt-count": "1",
     ...values,
   };
 }
@@ -88,7 +84,6 @@ describe("observeServedResponses", () => {
       fetchWith(payload, {
         headers: {
           "content-type": "application/json",
-          "otari-provider": "openai",
         },
       }),
       { onCost },
@@ -223,7 +218,7 @@ describe("observeServedResponses", () => {
     await response.text();
     expect(response.headers.has("content-encoding")).toBe(false);
     expect(response.headers.has("content-length")).toBe(false);
-    expect(response.headers.get("otari-provider")).toBe("openai");
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
   });
 
   it("passes cancel and source errors through to the reader", async () => {

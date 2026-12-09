@@ -128,11 +128,12 @@ Otari prices each request with the workspace's own rates and bills its gateway-r
 
 A priced Chat Completions response carries `usage.cost_usd` in its terminal usage event, as a six-decimal USD string. The extension reads it from the response stream and writes it to Pi's `usage.cost.total`, marking it `totalFromProvider`. Pi's catalog rates stay in the per-token fields, so the catalog becomes a fallback for the total.
 
-When Otari reports no cost, Pi keeps its catalog estimate. Otari reports no cost in three cases:
+When Otari reports no cost, Pi keeps its catalog estimate. Otari reports no cost in these cases:
 
 - An unpriced model.
 - A gateway too old to report inline cost.
 - A stream cut before it settled.
+- A private `tinfoil:` model. Otari's relay cannot add `usage.cost_usd` to the encrypted response.
 
 The extension does not look up failed or abandoned streams afterwards. It makes no extra request.
 

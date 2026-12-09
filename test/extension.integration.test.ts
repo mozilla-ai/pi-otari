@@ -28,12 +28,8 @@ async function body(
   >;
 }
 
-function sse(
-  response: ServerResponse,
-  chunks: unknown[],
-  headers: Record<string, string> = {},
-): void {
-  response.writeHead(200, { "content-type": "text/event-stream", ...headers });
+function sse(response: ServerResponse, chunks: unknown[]): void {
+  response.writeHead(200, { "content-type": "text/event-stream" });
   for (const chunk of chunks)
     response.write(`data: ${JSON.stringify(chunk)}\n\n`);
   response.end("data: [DONE]\n\n");
@@ -357,30 +353,21 @@ describe("Pi–Otari integration", () => {
         request.url === "/api/v1/chat/completions"
       ) {
         await body(request);
-        sse(
-          response,
-          [
-            toolChunk({ role: "assistant", content: "done" }),
-            toolChunk({}, "stop"),
-            // Otari's terminal usage-only chunk, with the settled cost.
-            {
-              id: "chatcmpl-test",
-              choices: [],
-              usage: {
-                prompt_tokens: 1000,
-                completion_tokens: 1000,
-                cost_usd: "0.123456",
-                pricing_source: "organization",
-              },
-            },
-          ],
+        sse(response, [
+          toolChunk({ role: "assistant", content: "done" }),
+          toolChunk({}, "stop"),
+          // Otari's terminal usage-only chunk, with the settled cost.
           {
-            "otari-provider": "azure-eu",
-            "otari-model": "gpt-5-mini",
-            "otari-fallback": "true",
-            "otari-attempt-count": "2",
+            id: "chatcmpl-test",
+            choices: [],
+            usage: {
+              prompt_tokens: 1000,
+              completion_tokens: 1000,
+              cost_usd: "0.123456",
+              pricing_source: "organization",
+            },
           },
-        );
+        ]);
         return;
       }
       response.writeHead(404).end();

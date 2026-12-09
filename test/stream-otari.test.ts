@@ -158,10 +158,6 @@ function otariResponse(body: string): typeof fetch {
       new Response(body, {
         headers: {
           "content-type": "text/event-stream",
-          "otari-provider": "azure-eu",
-          "otari-model": "gpt-5-mini",
-          "otari-fallback": "true",
-          "otari-attempt-count": "2",
         },
       }),
   );
