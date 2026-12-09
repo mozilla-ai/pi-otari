@@ -31,6 +31,8 @@ export interface LifecycleUI {
    * underlying message, so the extension has to relay it.
    */
   reportDiagnostic(diagnostic: Diagnostic): void;
+  /** Show a message through the UI of the most recent session, if it has one. */
+  notify(message: string, level: "info" | "warning" | "error"): void;
   /**
    * Redraw the status line for the last selected model, for changes that
    * arrive between session events (a tools probe or refusal).
@@ -166,6 +168,9 @@ export function createLifecycle(
     reportDiagnostic(diagnostic) {
       if (ui) ui.notify(diagnostic.message, diagnostic.level);
       else pending?.push(diagnostic);
+    },
+    notify(message, level) {
+      ui?.notify(message, level);
     },
     refreshStatus: updateStatus,
     recheckModel() {

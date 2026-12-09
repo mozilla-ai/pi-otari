@@ -1,6 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { attestationNotice } from "../src/attestation.js";
 import type { GatewayToolState } from "../src/gateway-tools.js";
 import { createLifecycle, type LifecycleUI } from "../src/lifecycle.js";
+import {
+  onPrivateAttestation,
+  resetAttestationAnnouncements,
+} from "../src/private-inference.js";
 import type { Catalog } from "../src/staleness.js";
 import type { RuntimeState } from "../src/types.js";
 
@@ -32,6 +37,9 @@ export function registerLifecycleUI(
   gatewayTools: readonly GatewayToolState[] = [],
 ): LifecycleUI {
   const lifecycle = createLifecycle(getState, catalog, gatewayTools);
+  onPrivateAttestation((document) => {
+    lifecycle.notify(attestationNotice(document), "info");
+  });
 
   // omp has no model_select event; turn_start is the first point a /model
   // switch is visible. It fires on every turn, so a stale model is warned
@@ -41,6 +49,9 @@ export function registerLifecycleUI(
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    // A subagent session has no UI of its own; leave the parent's notice state
+    // and UI in place.
+    if (ctx.hasUI) resetAttestationAnnouncements();
     await lifecycle.startSession(ctx, () =>
       isOtariConfigured(ctx, getState().config?.token),
     );

@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { registerAttestationCommand } from "../src/attestation.js";
 import { ConfigError, loadOtariConfig } from "../src/config.js";
 import { GATEWAY_TOOLS, GatewayToolState } from "../src/gateway-tools.js";
 import type { Catalog } from "../src/staleness.js";
@@ -53,6 +54,7 @@ export default function otariExtension(pi: ExtensionAPI): void {
     gatewayTools,
     onDiagnostic: (diagnostic) => ui.reportDiagnostic(diagnostic),
   });
+  registerAttestationCommand(pi);
   state = { ...state, config };
   // Sessions served from omp's model cache never run discovery; fill the
   // catalog in the background so staleness checks work, then check the

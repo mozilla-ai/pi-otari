@@ -3,6 +3,7 @@ import {
   type ExtensionFactory,
   VERSION,
 } from "@earendil-works/pi-coding-agent";
+import { registerAttestationCommand } from "./attestation.js";
 import { ConfigError, loadOtariConfig } from "./config.js";
 import { GATEWAY_TOOLS, GatewayToolState } from "./gateway-tools.js";
 import { registerGuardrails } from "./guardrails.js";
@@ -107,6 +108,7 @@ export function createOtariExtension(
       catalog,
       gatewayTools,
     });
+    registerAttestationCommand(pi);
     routing?.registerSubagentRouting(pi, config, {
       fetch: dependencies.fetch ?? fetch,
       usualModel: usual?.usualModel,

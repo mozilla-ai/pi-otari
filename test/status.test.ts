@@ -28,6 +28,7 @@ function harness(
     on: vi.fn((name: string, handler: (...args: unknown[]) => unknown) =>
       handlers.set(name, handler),
     ),
+    registerEntryRenderer: vi.fn(),
   } as unknown as ExtensionAPI;
   const ui = registerLifecycleUI(pi, () => state, catalog, gatewayTools);
   return { handlers, ui };
