@@ -7,7 +7,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
-import { createPrivateFetch, privateRouteFor } from "./private-inference.js";
+import { privateRouteFor, sharedPrivateChannel } from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -98,16 +98,9 @@ export function withConversationId(
   };
 }
 
-const privateFetches = new Map<string, typeof fetch>();
-
-/** One private fetch per Otari deployment, so its enclave is verified once. */
+/** One private channel per Otari deployment, so its enclave is verified once. */
 function sharedPrivateFetch(relayUrl: string): typeof fetch {
-  let found = privateFetches.get(relayUrl);
-  if (!found) {
-    found = createPrivateFetch(relayUrl);
-    privateFetches.set(relayUrl, found);
-  }
-  return found;
+  return sharedPrivateChannel(relayUrl).fetch;
 }
 
 /** The host's OpenAI-compatible stream that Otari requests are sent through. */

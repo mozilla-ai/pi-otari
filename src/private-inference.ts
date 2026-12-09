@@ -9,6 +9,7 @@
  * body is sealed.
  */
 
+import type { VerificationDocument } from "tinfoil";
 import { isPrivateModel, privateModelName } from "./model-mapper.js";
 import type { OtariModel, PrivateRoute } from "./types.js";
 
@@ -70,6 +71,13 @@ export function relayBaseUrl(baseUrl: string): string {
 export interface AttestedClient {
   reset(): void;
   readonly fetch: typeof fetch;
+  /** Verify the enclave and establish the transport; Tinfoil's SDK does this lazily before fetch. */
+  ready?(): Promise<void>;
+  /** The last verification, including a failed one, once the SDK has attempted it. */
+  getVerificationDocument?():
+    | VerificationDocument
+    | undefined
+    | Promise<VerificationDocument | undefined>;
 }
 
 export type AttestedClientFactory = (relayBaseUrl: string) => AttestedClient;
@@ -96,6 +104,14 @@ export const tinfoilClient: AttestedClientFactory = (() => {
       },
       fetch: (async (input, init) =>
         (await load()).fetch(input, init)) as typeof fetch,
+      ready: async () => {
+        await (await load()).ready?.();
+      },
+      getVerificationDocument: async () => {
+        // Do not load the SDK just to read a document it has not produced.
+        if (!client) return undefined;
+        return (await client).getVerificationDocument?.();
+      },
     };
   };
 })();
@@ -109,22 +125,28 @@ function outputLimit(body: Record<string, unknown>): number | undefined {
   return limits.length > 0 ? Math.min(...limits) : undefined;
 }
 
+/** A relay's attested client, and the verification behind it. */
+export interface PrivateChannel {
+  readonly fetch: typeof fetch;
+  /**
+   * Verify the enclave, or return the verification already done, and return
+   * its document. A failed verification returns the document when the SDK
+   * captured one, so the caller can show which step failed.
+   */
+  attest(): Promise<VerificationDocument | undefined>;
+  reset(): void;
+}
+
 /**
- * A fetch for one Otari deployment's relay: it labels each request with the
- * headers Otari needs, then sends it through the attested client, which
- * encrypts the body for the enclave and decrypts the answer.
- *
- * One attested client serves every request to the same relay, so the
- * enclave is verified once rather than per request. A request that fails
- * before an answer arrives, other than one the user cancelled, drops the
- * verification, so the next request verifies again.
+ * One relay's request path and its attestation, sharing a single attested
+ * client so `/attest` verifies exactly the client the next request uses.
  */
-export function createPrivateFetch(
+export function createPrivateChannel(
   relayUrl: string,
   createClient: AttestedClientFactory = tinfoilClient,
-): typeof fetch {
+): PrivateChannel {
   const client = createClient(relayUrl);
-  return (async (input, init) => {
+  const requestFetch = (async (input, init) => {
     const request = new Request(input, init);
     const text = await request.text();
     const headers = new Headers(request.headers);
@@ -145,12 +167,20 @@ export function createPrivateFetch(
       }
     }
     try {
-      return await client.fetch(request.url, {
+      const response = await client.fetch(request.url, {
         method: request.method,
         headers,
         body: text,
         signal: init?.signal ?? request.signal,
       });
+      if (attestationListener && !announced.has(relayUrl)) {
+        try {
+          announce(relayUrl, await client.getVerificationDocument?.());
+        } catch {
+          // A notice must never fail the request it follows.
+        }
+      }
+      return response;
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
         client.reset();
@@ -158,4 +188,76 @@ export function createPrivateFetch(
       throw error;
     }
   }) as typeof fetch;
+
+  return {
+    fetch: requestFetch,
+    async attest() {
+      await client.ready?.();
+      const document = await client.getVerificationDocument?.();
+      if (document?.securityVerified) announced.add(relayUrl);
+      return document;
+    },
+    reset() {
+      client.reset();
+    },
+  };
+}
+
+/** One channel per relay, so its enclave is verified once rather than per request. */
+const sharedChannels = new Map<string, PrivateChannel>();
+
+export type AttestationListener = (
+  document: VerificationDocument,
+  relayUrl: string,
+) => void;
+
+let attestationListener: AttestationListener | undefined;
+const announced = new Set<string>();
+
+/** Hear about a relay's first successful verification, for a one-time notice. */
+export function onPrivateAttestation(
+  listener: AttestationListener | undefined,
+): void {
+  attestationListener = listener;
+}
+
+/** Forget which relays were announced, so a new session gets its own notice. */
+export function resetAttestationAnnouncements(): void {
+  announced.clear();
+}
+
+function announce(
+  relayUrl: string,
+  document: VerificationDocument | undefined,
+): void {
+  if (!attestationListener || !document?.securityVerified) return;
+  if (announced.has(relayUrl)) return;
+  announced.add(relayUrl);
+  attestationListener(document, relayUrl);
+}
+
+export function sharedPrivateChannel(relayUrl: string): PrivateChannel {
+  let channel = sharedChannels.get(relayUrl);
+  if (!channel) {
+    channel = createPrivateChannel(relayUrl);
+    sharedChannels.set(relayUrl, channel);
+  }
+  return channel;
+}
+
+/**
+ * A fetch for one Otari deployment's relay: it labels each request with the
+ * headers Otari needs, then sends it through the attested client, which
+ * encrypts the body for the enclave and decrypts the answer.
+ *
+ * One attested client serves every request to the same relay, so the
+ * enclave is verified once rather than per request. A request that fails
+ * before an answer arrives, other than one the user cancelled, drops the
+ * verification, so the next request verifies again.
+ */
+export function createPrivateFetch(
+  relayUrl: string,
+  createClient: AttestedClientFactory = tinfoilClient,
+): typeof fetch {
+  return createPrivateChannel(relayUrl, createClient).fetch;
 }

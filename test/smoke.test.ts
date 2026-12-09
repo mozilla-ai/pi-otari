@@ -3,6 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOtariExtension } from "../src/index.js";
 import type { RuntimeState } from "../src/types.js";
 
+function extensionApi(
+  overrides: Partial<Record<keyof ExtensionAPI, unknown>> = {},
+): ExtensionAPI {
+  return {
+    on: vi.fn(),
+    registerEntryRenderer: vi.fn(),
+    registerProvider: vi.fn(),
+    registerCommand: vi.fn(),
+    appendEntry: vi.fn(),
+    ...overrides,
+  } as unknown as ExtensionAPI;
+}
+
 describe("package scaffold", () => {
   afterEach(() => vi.unstubAllGlobals());
   it("supports an empty initial runtime state", () => {
@@ -21,10 +34,7 @@ describe("package scaffold", () => {
     );
     vi.stubGlobal("fetch", fetcher);
     const registerProvider = vi.fn();
-    const pi = {
-      on: vi.fn(),
-      registerProvider,
-    } as unknown as ExtensionAPI;
+    const pi = extensionApi({ registerProvider });
 
     await createOtariExtension({
       env: { OTARI_API_KEY: "tk_env" },
@@ -39,10 +49,7 @@ describe("package scaffold", () => {
 
   it("registers native provider auth on Pi 0.81.0", async () => {
     const registerProvider = vi.fn();
-    const pi = {
-      on: vi.fn(),
-      registerProvider,
-    } as unknown as ExtensionAPI;
+    const pi = extensionApi({ registerProvider });
 
     await createOtariExtension({ env: {}, piVersion: "0.81.0" })(pi);
 
@@ -54,10 +61,7 @@ describe("package scaffold", () => {
   });
 
   it("routes subagents on Pi 0.99.0", async () => {
-    const pi = {
-      on: vi.fn(),
-      registerProvider: vi.fn(),
-    } as unknown as ExtensionAPI;
+    const pi = extensionApi();
 
     await createOtariExtension({ env: {}, piVersion: "0.99.0" })(pi);
 
@@ -67,12 +71,12 @@ describe("package scaffold", () => {
   it("reports a clear upgrade message on unsupported Pi versions", async () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const registerProvider = vi.fn();
-    const pi = {
+    const pi = extensionApi({
       on: vi.fn((name: string, handler: (...args: unknown[]) => unknown) =>
         handlers.set(name, handler),
       ),
       registerProvider,
-    } as unknown as ExtensionAPI;
+    });
 
     await createOtariExtension({ env: {}, piVersion: "0.80.10" })(pi);
     const notify = vi.fn();
@@ -94,15 +98,16 @@ describe("package scaffold", () => {
 
   it("registers Otari without an environment key so /login can find it", async () => {
     const registerProvider = vi.fn();
-    const pi = {
-      on: vi.fn(),
-      registerProvider,
-    } as unknown as ExtensionAPI;
+    const pi = extensionApi({ registerProvider });
 
     await createOtariExtension({ env: {} })(pi);
 
     expect(registerProvider).toHaveBeenCalledWith(
       expect.objectContaining({ id: "otari" }),
+    );
+    expect(pi.registerCommand).toHaveBeenCalledWith(
+      "attest",
+      expect.objectContaining({ handler: expect.any(Function) }),
     );
   });
 });
