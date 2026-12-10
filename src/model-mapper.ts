@@ -219,9 +219,38 @@ function parsePrivateOfferings(
   });
 }
 
-function parseStandardEntry(value: unknown): OtariModel[] {
+/**
+ * The model kinds Otari says no chat endpoint can serve, mirroring
+ * `NOT_CHAT` in Otari's catalog. Other kinds stay: some providers serve
+ * image, audio and decision models through chat completions, so their kind
+ * alone does not rule a chat request out.
+ */
+const NOT_CHAT_TYPES = new Set([
+  "embedding",
+  "rerank",
+  "transcription",
+  "other",
+]);
+
+/** Whether a model of `kind`, or of no stated kind, can serve a chat request. */
+function servesChat(kind: unknown): boolean {
+  return (
+    typeof kind !== "string" || !NOT_CHAT_TYPES.has(kind.trim().toLowerCase())
+  );
+}
+
+/**
+ * A listed model as the models it contributes, or `undefined` when the entry
+ * is malformed. An empty array is a valid entry that serves no chat request.
+ */
+function parseStandardEntry(value: unknown): OtariModel[] | undefined {
   const item = record(value);
-  if (!item || typeof item.id !== "string" || item.id.trim() === "") return [];
+  if (!item || typeof item.id !== "string" || item.id.trim() === "")
+    return undefined;
+  // Otari can list every kind of model it serves, while Pi knows only chat
+  // models. Leave out the kinds no chat endpoint can serve rather than offer
+  // them as chat models that fail when selected.
+  if (!servesChat(item.type)) return [];
   const model = parseStandardModel(item);
   const privateModels = parsePrivateOfferings(item, model);
   // A model only private offerings serve fails as a plain request, so only its private ones are offered.
@@ -252,8 +281,11 @@ export function parseStandardModelList(value: unknown): OtariModel[] {
   const root = record(value);
   if (!root || !Array.isArray(root.data))
     throw new Error("Model response must contain a data array");
-  const models = root.data.flatMap(parseStandardEntry);
-  if (root.data.length > 0 && models.length === 0) {
+  const entries = root.data.map(parseStandardEntry);
+  const models = entries.flatMap((entry) => entry ?? []);
+  // A list of valid entries that all serve other kinds of requests is not an
+  // invalid model list; it just has no chat models to offer.
+  if (root.data.length > 0 && entries.every((entry) => entry === undefined)) {
     throw new Error("Model response contains no valid model entries");
   }
   return models;
@@ -263,7 +295,7 @@ export function selectorsToModels(selectors: string[]): OtariModel[] {
   return selectors.map((id) => ({ id, name: id, source: "environment" }));
 }
 
-/** Otari serves chat models only. */
+/** Pi registers these as chat models, because Otari serves them through chat completions. */
 type ProviderChatModelConfig = Extract<
   ProviderModelConfig,
   { reasoning: boolean }
