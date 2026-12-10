@@ -30,3 +30,16 @@ jobs:
 
       - name: Verify npm package contents
         run: npm pack --dry-run
+
+      # Pi installs extensions without peer dependencies, so the packed
+      # package must load Tinfoil's SDK from its own dependencies alone.
+      - name: Load Tinfoil's SDK from an install without peer dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="$(npm pack --silent --pack-destination "$RUNNER_TEMP")"
+          mkdir -p "$RUNNER_TEMP/pi-install"
+          cd "$RUNNER_TEMP/pi-install"
+          npm init -y >/dev/null
+          npm install --omit=peer --legacy-peer-deps --ignore-scripts "$RUNNER_TEMP/$pkg"
+          node --input-type=module -e 'await import("tinfoil")'
