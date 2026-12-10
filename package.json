@@ -78,6 +78,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "tinfoil": "^1.4.0"
+    "tinfoil": "^1.4.0",
+    "zod": "^4.6.7"
   }
 }
