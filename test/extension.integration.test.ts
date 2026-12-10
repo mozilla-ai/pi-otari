@@ -212,10 +212,10 @@ describe("Pi–Otari integration", () => {
           completionPayload?.messages as Array<{ role: string }> | undefined
         )?.[0]?.role,
       ).toBe("system");
-      // Pi does not retry the turn. The other two requests are the
+      // Pi does not retry the turn. The other three requests are the
       // extension's one check per refresh that the error is not about its
-      // web fetch or web search declaration.
-      expect(completionCount).toBe(3);
+      // web fetch, web search or code execution declaration.
+      expect(completionCount).toBe(4);
       expect(session.state.messages.at(-1)).toMatchObject({
         role: "assistant",
         stopReason: "error",
@@ -293,9 +293,9 @@ describe("Pi–Otari integration", () => {
 
       // Pi retries a turn whose error text looks transient, so the
       // explanation must not read as one (it carries no URL or port). The
-      // other two requests are the extension's one check per refresh that the
-      // error is not about its web fetch or web search declaration.
-      expect(completionCount).toBe(3);
+      // other three requests are the extension's one check per refresh that the
+      // error is not about its web fetch, web search or code execution declaration.
+      expect(completionCount).toBe(4);
       const last = session.state.messages.at(-1) as {
         stopReason?: string;
         errorMessage?: string;
@@ -790,12 +790,18 @@ describe("Pi–Otari integration", () => {
       await session.prompt("Reply with done.");
       await session.prompt("Reply with done again.");
 
-      // The first prompt is retried once without fetch; the second never
-      // declares it, and search stays declared throughout.
-      expect(completionTools.length).toBe(3);
-      expect(JSON.stringify(completionTools[0])).toContain("otari_web_fetch");
-      for (const tools of completionTools.slice(1)) {
-        expect(JSON.stringify(tools)).not.toContain("otari_web_fetch");
+      // The first prompt is retried without code execution and then without
+      // fetch; the second never declares fetch, and search stays declared
+      // throughout.
+      expect(completionTools.length).toBe(4);
+      const declares = (tools: unknown, id: string) =>
+        JSON.stringify(tools).includes(id);
+      expect(declares(completionTools[0], "otari_web_fetch")).toBe(true);
+      expect(declares(completionTools[1], "otari_web_fetch")).toBe(true);
+      expect(declares(completionTools[2], "otari_web_fetch")).toBe(false);
+      expect(declares(completionTools[1], "otari_code_execution")).toBe(false);
+      expect(declares(completionTools[3], "otari_code_execution")).toBe(true);
+      for (const tools of completionTools) {
         expect(tools).toEqual(
           expect.arrayContaining([{ type: "otari_web_search" }]),
         );

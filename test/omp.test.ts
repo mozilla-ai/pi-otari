@@ -20,6 +20,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: false,
   webFetch: false,
+  codeExecution: false,
 };
 
 function modelsResponse(ids: string[]) {

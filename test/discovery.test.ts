@@ -10,6 +10,7 @@ const base: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  codeExecution: true,
 };
 
 const response = (status: number, body: unknown): Response =>

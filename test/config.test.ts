@@ -63,6 +63,19 @@ describe("loadOtariConfig", () => {
     );
   });
 
+  it("declares code execution by default and parses the opt-out", () => {
+    expect(loadOtariConfig({}).codeExecution).toBe(true);
+    expect(loadOtariConfig({ OTARI_CODE_EXECUTION: "off" }).codeExecution).toBe(
+      false,
+    );
+    expect(loadOtariConfig({ OTARI_CODE_EXECUTION: "yes" }).codeExecution).toBe(
+      true,
+    );
+    expect(() => loadOtariConfig({ OTARI_CODE_EXECUTION: "maybe" })).toThrow(
+      "OTARI_CODE_EXECUTION must be on or off",
+    );
+  });
+
   it.each([
     "https://otari.example.com",
     "https://otari.example.com/",
