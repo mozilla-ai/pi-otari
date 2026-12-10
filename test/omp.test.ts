@@ -88,6 +88,12 @@ describe("omp provider", () => {
     });
     expect(switchable?.thinking?.requiresEffort).toBeUndefined();
     expect(unlisted?.thinking?.requiresEffort).toBeUndefined();
+    // A model that can stop reasoning sends thinking-off as none.
+    expect(switchable?.compat).toMatchObject({
+      reasoningDisableMode: "none-effort",
+    });
+    expect(ergo?.compat).not.toHaveProperty("reasoningDisableMode");
+    expect(unlisted?.compat).not.toHaveProperty("reasoningDisableMode");
   });
 
   it("streams through omp's openai-completions transport with the key omp resolved", () => {

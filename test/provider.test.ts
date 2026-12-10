@@ -152,6 +152,9 @@ describe("registerOtariProvider", () => {
     // moves to minimal, which is sent as the model's lowest effort (low).
     expect(clampThinkingLevel(ergo, "off")).toBe("minimal");
     expect(ergo.thinkingLevelMap?.minimal).toBe("low");
+    expect(ergo.thinkingLevelMap?.off).toBeNull();
+    // A model that can stop reasoning sends off as none rather than nothing.
+    expect(switchable.thinkingLevelMap?.off).toBe("none");
     expect(getSupportedThinkingLevels(switchable)).toEqual([
       "off",
       "minimal",

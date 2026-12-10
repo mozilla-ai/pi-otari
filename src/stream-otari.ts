@@ -44,8 +44,15 @@ function describeReasoningRejection(
   level: NonNullable<SimpleStreamOptions["reasoning"]>,
   message: string,
 ): string {
+  // The model's map can send a level as a different effort; name what Otari
+  // actually received, so the reader is not sent looking for Pi's level name.
+  const sent = model.thinkingLevelMap?.[level] ?? level;
+  const rejected =
+    sent === level
+      ? `reasoning level "${level}"`
+      : `reasoning level "${level}", sent as reasoning_effort "${sent}"`;
   return [
-    `Otari model "${model.id}" rejected reasoning level "${level}".`,
+    `Otari model "${model.id}" rejected ${rejected}.`,
     "Otari did not list this level among the model's, or the model refused it anyway. Try another level, or turn reasoning off where the model offers it.",
     message,
   ].join("\n\n");
