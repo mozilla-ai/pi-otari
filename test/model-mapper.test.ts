@@ -178,6 +178,50 @@ describe("model mapping", () => {
     ).toThrow("valid model");
   });
 
+  it("leaves out model kinds no chat completion can serve", () => {
+    const models = parseStandardModelList({
+      data: [
+        { id: "embed", type: "embedding" },
+        { id: "rerank", type: "rerank" },
+        { id: "transcribe", type: "transcription" },
+        { id: "other", type: "other" },
+        {
+          id: "private-embed",
+          type: " Embedding ",
+          private_inference: [
+            {
+              selector: "tinfoil:embed",
+              protocol: "ehbp",
+              relay: "/api/v1/tinfoil/",
+              model: "embed",
+            },
+          ],
+        },
+        { id: "image", type: "image" },
+        { id: "speech", type: "speech" },
+        { id: "decision", type: "decision" },
+        { id: "realtime", type: "realtime" },
+        { id: "chat", type: "chat" },
+        { id: "untyped" },
+      ],
+    });
+
+    expect(models.map((model) => model.id)).toEqual([
+      "image",
+      "speech",
+      "decision",
+      "realtime",
+      "chat",
+      "untyped",
+    ]);
+  });
+
+  it("accepts a list of valid models that serve no chat request", () => {
+    expect(
+      parseStandardModelList({ data: [{ id: "embed", type: "embedding" }] }),
+    ).toEqual([]);
+  });
+
   it("uses conservative Pi defaults", () => {
     expect(
       toProviderModel({ id: "x:model", source: "environment" }),
