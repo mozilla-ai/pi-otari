@@ -1,5 +1,10 @@
+import {
+  createAssistantMessageEventStream,
+  type Model,
+} from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import {
+  createStreamOtari,
   explainGatewayError,
   withConversationId,
 } from "../src/stream-otari.js";
@@ -77,5 +82,61 @@ describe("withConversationId", () => {
     const options = { headers: { a: "b" } };
     expect(withConversationId(options)).toBe(options);
     expect(withConversationId(undefined)).toBeUndefined();
+  });
+});
+
+describe("a rejected reasoning level", () => {
+  const model = {
+    id: "x/model",
+    name: "x/model",
+    api: "openai-completions",
+    provider: "otari",
+    baseUrl: "https://otari.test/api/v1",
+    reasoning: true,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 1000,
+    maxTokens: 100,
+  } as Model<"openai-completions">;
+
+  async function rejectionFor(
+    levelMap: Model<"openai-completions">["thinkingLevelMap"],
+  ): Promise<string | undefined> {
+    const delegate = () => {
+      const stream = createAssistantMessageEventStream();
+      stream.push({
+        type: "error",
+        reason: "error",
+        error: {
+          role: "assistant",
+          content: [],
+          stopReason: "error",
+          errorMessage: "400 reasoning_effort 'high' is not supported",
+        },
+      } as never);
+      stream.end();
+      return stream;
+    };
+    const stream = createStreamOtari(new Set(), delegate as never)(
+      { ...model, thinkingLevelMap: levelMap },
+      { messages: [] } as never,
+      { reasoning: "medium" },
+    );
+    let message: string | undefined;
+    for await (const event of stream)
+      if (event.type === "error") message = event.error.errorMessage;
+    return message;
+  }
+
+  it("names the effort that was sent when the map changed it", async () => {
+    expect(await rejectionFor({ medium: "high" })).toContain(
+      'rejected reasoning level "medium", sent as reasoning_effort "high".',
+    );
+  });
+
+  it("names only the level when it was sent unchanged", async () => {
+    const message = await rejectionFor(undefined);
+    expect(message).toContain('rejected reasoning level "medium".');
+    expect(message).not.toContain("sent as");
   });
 });

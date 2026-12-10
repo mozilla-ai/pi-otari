@@ -220,6 +220,7 @@ describe("thinking levels a model accepts", () => {
     expect(
       thinkingLevelMapFor(["none", "low", "high", "xhigh", "max"]),
     ).toEqual({
+      off: "none",
       minimal: "low",
       low: "low",
       medium: "high",
@@ -228,6 +229,7 @@ describe("thinking levels a model accepts", () => {
       max: "max",
     });
     expect(thinkingLevelMapFor(["low", "medium", "high"])).toEqual({
+      off: null,
       minimal: "low",
       low: "low",
       medium: "medium",
@@ -239,6 +241,26 @@ describe("thinking levels a model accepts", () => {
 
   it("send each level unchanged where Otari lists none Pi knows", () => {
     expect(thinkingLevelMapFor(undefined)).toEqual(THINKING_LEVEL_MAP);
-    expect(thinkingLevelMapFor(["none"])).toEqual(THINKING_LEVEL_MAP);
+    expect(thinkingLevelMapFor(["thorough"])).toEqual(THINKING_LEVEL_MAP);
+  });
+
+  it("send off as none wherever Otari lists none, so off is never dropped", () => {
+    expect(thinkingLevelMapFor(["none"])).toEqual({
+      off: "none",
+      ...THINKING_LEVEL_MAP,
+    });
+    // A list naming none of Pi's levels still has an off switch to send.
+    expect(thinkingLevelMapFor(["none", "thorough"])).toEqual({
+      off: "none",
+      ...THINKING_LEVEL_MAP,
+    });
+    // Off is either sent or hidden: no listed model leaves it out.
+    for (const efforts of [
+      ["none"],
+      ["none", "low", "high"],
+      ["low", "medium", "high"],
+    ]) {
+      expect(thinkingLevelMapFor(efforts)).toHaveProperty("off");
+    }
   });
 });
