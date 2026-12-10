@@ -15,7 +15,7 @@ export interface GatewayTool {
   /** The environment variable that turns it off. */
   setting: string;
   /** The config field that variable is parsed into. */
-  configKey: "webSearch" | "webFetch";
+  configKey: "webSearch" | "webFetch" | "codeExecution";
   /**
    * The function name the gateway reserves while this tool is declared: a
    * request that also defines its own function by this name is rejected.
@@ -39,8 +39,16 @@ export const WEB_FETCH: GatewayTool = {
   reservedName: "web_fetch",
 };
 
+export const CODE_EXECUTION: GatewayTool = {
+  id: "otari_code_execution",
+  label: "code execution",
+  setting: "OTARI_CODE_EXECUTION",
+  configKey: "codeExecution",
+  reservedName: "code_execution",
+};
+
 /** In the order they are declared; a refusal is checked last tool first. */
-export const GATEWAY_TOOLS = [WEB_SEARCH, WEB_FETCH] as const;
+export const GATEWAY_TOOLS = [WEB_SEARCH, WEB_FETCH, CODE_EXECUTION] as const;
 
 /** Statuses a gateway may answer when it cannot accept a declaration. */
 const REFUSAL_STATUSES = new Set([400, 403, 422]);
