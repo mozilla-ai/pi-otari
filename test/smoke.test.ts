@@ -1,3 +1,4 @@
+import type { Provider } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOtariExtension } from "../src/index.js";
@@ -59,6 +60,61 @@ describe("package scaffold", () => {
     // Subagent routing needs Pi 0.99.0.
     expect(pi.on).not.toHaveBeenCalledWith("tool_call", expect.anything());
   });
+
+  it.each([
+    [{}, ["web_search", "web_fetch"]],
+    [{ OTARI_WEB_SEARCH: "off" }, ["web_fetch"]],
+    [{ OTARI_WEB_FETCH: "off" }, ["web_search"]],
+    [{ OTARI_WEB_SEARCH: "off", OTARI_WEB_FETCH: "off" }, []],
+  ] as const)(
+    "adds web guidelines only for configured tools: %j",
+    async (env, names) => {
+      const on = vi.fn();
+      const registerProvider = vi.fn();
+      const fetcher = vi.fn(
+        async (url: string | URL | Request) =>
+          new Response(
+            JSON.stringify({
+              data: String(url).endsWith("/tools")
+                ? [
+                    { id: "otari_web_search", available: true },
+                    { id: "otari_web_fetch", available: true },
+                  ]
+                : [{ id: "test-model" }],
+            }),
+          ),
+      );
+      await createOtariExtension({ env, piVersion: "0.81.0", fetch: fetcher })(
+        extensionApi({ on, registerProvider }),
+      );
+      const provider = registerProvider.mock.calls[0][0] as Provider;
+      await provider.refreshModels?.({
+        allowNetwork: true,
+        credential: { type: "api_key", key: "tk_test" },
+        signal: new AbortController().signal,
+        publish: async (publication) => {
+          publication.update?.();
+          return true;
+        },
+      });
+      const handler = on.mock.calls.find(
+        ([name]) => name === "before_agent_start",
+      )?.[1];
+      expect(handler).toBeTypeOf("function");
+      const event = {
+        systemPromptOptions: { promptGuidelines: [] as string[] },
+      };
+      handler(event, { model: { provider: "otari", id: "test-model" } });
+      expect(event.systemPromptOptions.promptGuidelines).toHaveLength(
+        names.length,
+      );
+      for (const name of names) {
+        expect(event.systemPromptOptions.promptGuidelines.join("\n")).toContain(
+          name,
+        );
+      }
+    },
+  );
 
   it("routes subagents on Pi 0.99.0", async () => {
     const pi = extensionApi();

@@ -10,6 +10,7 @@ import { registerGuardrails } from "./guardrails.js";
 import type { Catalog } from "./staleness.js";
 import { registerLifecycleUI } from "./status.js";
 import type { OtariConfig, RuntimeState } from "./types.js";
+import { registerWebGuidelines } from "./web-guidelines.js";
 
 const MINIMUM_PI_VERSION = [0, 81, 0] as const;
 // Subagent routing reads its settings with pi.getSettings(), added in 0.99.0.
@@ -108,6 +109,10 @@ export function createOtariExtension(
       catalog,
       gatewayTools,
     });
+    registerWebGuidelines(
+      pi,
+      gatewayTools.filter((state) => config[state.tool.configKey]),
+    );
     registerAttestationCommand(pi);
     routing?.registerSubagentRouting(pi, config, {
       fetch: dependencies.fetch ?? fetch,
