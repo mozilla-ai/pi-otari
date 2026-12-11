@@ -1,3 +1,4 @@
+import type { Provider } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOtariExtension } from "../src/index.js";
@@ -69,9 +70,33 @@ describe("package scaffold", () => {
     "adds web guidelines only for configured tools: %j",
     async (env, names) => {
       const on = vi.fn();
-      await createOtariExtension({ env, piVersion: "0.81.0" })(
-        extensionApi({ on }),
+      const registerProvider = vi.fn();
+      const fetcher = vi.fn(
+        async (url: string | URL | Request) =>
+          new Response(
+            JSON.stringify({
+              data: String(url).endsWith("/tools")
+                ? [
+                    { id: "otari_web_search", available: true },
+                    { id: "otari_web_fetch", available: true },
+                  ]
+                : [{ id: "test-model" }],
+            }),
+          ),
       );
+      await createOtariExtension({ env, piVersion: "0.81.0", fetch: fetcher })(
+        extensionApi({ on, registerProvider }),
+      );
+      const provider = registerProvider.mock.calls[0][0] as Provider;
+      await provider.refreshModels?.({
+        allowNetwork: true,
+        credential: { type: "api_key", key: "tk_test" },
+        signal: new AbortController().signal,
+        publish: async (publication) => {
+          publication.update?.();
+          return true;
+        },
+      });
       const handler = on.mock.calls.find(
         ([name]) => name === "before_agent_start",
       )?.[1];

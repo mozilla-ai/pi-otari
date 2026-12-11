@@ -20,9 +20,9 @@ export function registerWebGuidelines(
     }
 
     for (const state of tools) {
-      // Match the request path, including optimistic hybrid gateways with no
-      // GET /tools. `offered` is only for the user-facing status line.
-      if (state.active) {
+      // Recommend only tools confirmed by GET /tools. Requests may still
+      // optimistically declare unknown tools, but the prompt must not assume them.
+      if (state.offered) {
         event.systemPromptOptions.promptGuidelines ??= [];
         event.systemPromptOptions.promptGuidelines.push(
           GUIDELINES[state.tool.configKey],

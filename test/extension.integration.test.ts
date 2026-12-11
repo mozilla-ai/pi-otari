@@ -554,9 +554,9 @@ describe("Pi–Otari integration", () => {
     }
   });
 
-  it.each([true, false])(
-    "declares and recommends web tools (tools catalog: %s)",
-    async (hasCatalog) => {
+  it.each(["available", "unavailable", "missing", "error"] as const)(
+    "recommends only confirmed web tools (tools catalog: %s)",
+    async (catalog) => {
       let completionPayload: Record<string, unknown> | undefined;
       const server = createServer(async (request, response) => {
         expect(request.headers.authorization).toBe("Bearer tk_integration");
@@ -566,16 +566,18 @@ describe("Pi–Otari integration", () => {
           return;
         }
         if (
-          hasCatalog &&
+          catalog !== "missing" &&
           request.method === "GET" &&
           request.url === "/api/v1/tools"
         ) {
-          response.writeHead(200, { "content-type": "application/json" });
+          response.writeHead(catalog === "error" ? 503 : 200, {
+            "content-type": "application/json",
+          });
           response.end(
             JSON.stringify({
               data: [
-                { id: "otari_web_search", available: true },
-                { id: "otari_web_fetch", available: true },
+                { id: "otari_web_search", available: catalog === "available" },
+                { id: "otari_web_fetch", available: catalog === "available" },
               ],
             }),
           );
@@ -624,18 +626,31 @@ describe("Pi–Otari integration", () => {
         await session.setModel(model);
         await session.prompt("Reply with done.");
 
-        // Pi's own function tools stay declared; the gateway's are appended.
-        expect(completionPayload?.tools).toEqual(
-          expect.arrayContaining([
-            { type: "otari_web_search" },
-            { type: "otari_web_fetch" },
-          ]),
-        );
+        // Unknown tools are still optimistically declared, but not recommended.
+        if (catalog === "unavailable") {
+          expect(JSON.stringify(completionPayload?.tools)).not.toContain(
+            "otari_web_",
+          );
+        } else {
+          expect(completionPayload?.tools).toEqual(
+            expect.arrayContaining([
+              { type: "otari_web_search" },
+              { type: "otari_web_fetch" },
+            ]),
+          );
+        }
         const tools = completionPayload?.tools as Array<{ type: string }>;
         expect(tools.some((tool) => tool.type === "function")).toBe(true);
         const messages = JSON.stringify(completionPayload?.messages);
-        expect(messages).toContain("web_search before curl, wget, or bash");
-        expect(messages).toContain("web_fetch before curl, wget, or bash");
+        for (const tool of ["web_search", "web_fetch"]) {
+          if (catalog === "available") {
+            expect(messages).toContain(`${tool} before curl, wget, or bash`);
+          } else {
+            expect(messages).not.toContain(
+              `${tool} before curl, wget, or bash`,
+            );
+          }
+        }
         expect(session.state.messages.at(-1)).toMatchObject({
           role: "assistant",
           stopReason: "stop",

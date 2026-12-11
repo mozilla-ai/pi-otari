@@ -18,6 +18,8 @@ import { registerWebGuidelines } from "../src/web-guidelines.js";
 function setup() {
   const search = new GatewayToolState(WEB_SEARCH);
   const fetch = new GatewayToolState(WEB_FETCH);
+  search.probed("available");
+  fetch.probed("available");
   const on = vi.fn();
   registerWebGuidelines({ on } as unknown as ExtensionAPI, [search, fetch]);
   expect(on).toHaveBeenCalledWith("before_agent_start", expect.any(Function));
@@ -43,10 +45,21 @@ function setup() {
 }
 
 describe("web tool prompt guidelines", () => {
-  it("prefers search and fetch even before a gateway catalog is available", () => {
+  it("adds no guidance before discovery or when the tools catalog is unknown", () => {
     const { search, fetch, run } = setup();
-    expect(search.offered).toBe(false);
-    expect(fetch.offered).toBe(false);
+    search.probed("unknown");
+    fetch.probed("unknown");
+    expect(search.active).toBe(true);
+    expect(fetch.active).toBe(true);
+    expect(run(undefined, ["Existing rule"])).toEqual(["Existing rule"]);
+
+    search.accept();
+    fetch.accept();
+    expect(run()).toEqual([]);
+  });
+
+  it("prefers only tools confirmed available by the gateway catalog", () => {
+    const { run } = setup();
     const rules = run();
     expect(rules).toHaveLength(2);
     expect(rules[0]).toContain("web_search before curl, wget, or bash");
@@ -83,6 +96,9 @@ describe("web tool prompt guidelines", () => {
       expect(state.run()).toHaveLength(1);
       expect(state.run().join("\n")).not.toContain(omitted);
       tool.probed("unknown");
+      expect(state.run()).toHaveLength(1);
+      expect(state.run().join("\n")).not.toContain(omitted);
+      tool.probed("available");
       expect(state.run()).toHaveLength(2);
     },
   );
