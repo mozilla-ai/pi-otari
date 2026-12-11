@@ -7,7 +7,12 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
-import { privateRouteFor, sharedPrivateChannel } from "./private-inference.js";
+import {
+  type PrivateWebSearch,
+  privateRouteFor,
+  sharedPrivateChannel,
+  withPrivateWebSearch,
+} from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -127,13 +132,15 @@ export type OtariDelegateStream = (
  * A `tinfoil:` model is sent to Otari's Tinfoil relay instead, with the
  * bare model name and through `privateFetch`, which encrypts the body for an
  * attested enclave. Gateway tools are not declared on it: Otari cannot run a
- * tool for a request it cannot read.
+ * tool for a request it cannot read. `privateWebSearch`, when given, turns on
+ * the enclave's own web search instead, for a model it serves.
  */
 export function createStreamOtari(
   catalog: Catalog,
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
   privateFetch: (relayUrl: string) => typeof fetch = sharedPrivateFetch,
+  privateWebSearch?: PrivateWebSearch,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -146,8 +153,15 @@ export function createStreamOtari(
     const requestModel: Model<"openai-completions"> = route
       ? { ...openAIModel, id: route.model, baseUrl: route.relayUrl }
       : openAIModel;
-    const streamOptions: SimpleStreamOptions | undefined = route
-      ? { ...options, fetch: privateFetch(route.relayUrl) }
+    const sealedFetch = route && privateFetch(route.relayUrl);
+    const streamOptions: SimpleStreamOptions | undefined = sealedFetch
+      ? {
+          ...options,
+          fetch:
+            privateWebSearch && route?.webSearch
+              ? withPrivateWebSearch(sealedFetch, privateWebSearch)
+              : sealedFetch,
+        }
       : wrapFetch
         ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
         : options;
