@@ -30,7 +30,7 @@ export function rememberPrivateRoutes(models: readonly OtariModel[]): void {
 export function privateRouteFor(
   id: string,
   baseUrl: string,
-): { relayUrl: string; model: string } | undefined {
+): { relayUrl: string; model: string; webSearch: boolean } | undefined {
   const discovered = discoveredRoutes.get(id);
   if (discovered) {
     return {
@@ -38,12 +38,23 @@ export function privateRouteFor(
         .toString()
         .replace(/\/+$/, ""),
       model: discovered.model,
+      webSearch: discovered.webSearch !== false,
     };
   }
   // A selector set in OTARI_MODELS, before or without discovery: Tinfoil's relay by its name.
   return isPrivateModel(id)
-    ? { relayUrl: relayBaseUrl(baseUrl), model: privateModelName(id) }
+    ? {
+        relayUrl: relayBaseUrl(baseUrl),
+        model: privateModelName(id),
+        webSearch: true,
+      }
     : undefined;
+}
+
+/** Whether `id` is sent privately to a model the provider's own web search can serve. */
+export function searchesPrivately(id: string): boolean {
+  const discovered = discoveredRoutes.get(id);
+  return discovered ? discovered.webSearch !== false : isPrivateModel(id);
 }
 
 /** Whether `id` is sent privately. */
@@ -123,6 +134,49 @@ function outputLimit(body: Record<string, unknown>): number | undefined {
       typeof value === "number" && Number.isInteger(value) && value > 0,
   );
   return limits.length > 0 ? Math.min(...limits) : undefined;
+}
+
+/** How a private model's own web search is turned on. */
+export interface PrivateWebSearch {
+  /** Mask personal data in the queries before they leave the enclave. */
+  piiFilter: boolean;
+}
+
+/**
+ * Turn on Tinfoil's web search for each chat completion `inner` sends, before
+ * the body is sealed. Search runs inside the enclave, so Otari never sees a
+ * query; Tinfoil reports the searches in its usage, which Otari bills. A
+ * request that already says how to search is left as it is.
+ */
+export function withPrivateWebSearch(
+  inner: typeof fetch,
+  search: PrivateWebSearch,
+): typeof fetch {
+  return (async (input, init) => {
+    const request = new Request(input, init);
+    if (!new URL(request.url).pathname.endsWith("/chat/completions")) {
+      return inner(input, init);
+    }
+    let text = await request.text();
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      const fields = body as Record<string, unknown>;
+      fields.web_search_options ??= {};
+      if (search.piiFilter) fields.pii_check_options ??= {};
+      text = JSON.stringify(fields);
+    }
+    return inner(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: text,
+      signal: init?.signal ?? request.signal,
+    });
+  }) as typeof fetch;
 }
 
 /** A relay's attested client, and the verification behind it. */

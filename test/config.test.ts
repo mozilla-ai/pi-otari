@@ -54,6 +54,17 @@ describe("loadOtariConfig", () => {
     );
   });
 
+  it("masks personal data in private web search queries by default and parses the opt-out", () => {
+    expect(loadOtariConfig({}).webSearchPiiFilter).toBe(true);
+    expect(
+      loadOtariConfig({ OTARI_WEB_SEARCH_PII_FILTER: "off" })
+        .webSearchPiiFilter,
+    ).toBe(false);
+    expect(() =>
+      loadOtariConfig({ OTARI_WEB_SEARCH_PII_FILTER: "maybe" }),
+    ).toThrow("OTARI_WEB_SEARCH_PII_FILTER must be on or off");
+  });
+
   it("declares web fetch by default and parses the opt-out", () => {
     expect(loadOtariConfig({}).webFetch).toBe(true);
     expect(loadOtariConfig({ OTARI_WEB_FETCH: "off" }).webFetch).toBe(false);

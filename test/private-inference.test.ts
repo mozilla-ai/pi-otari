@@ -17,6 +17,8 @@ import {
   privateModelName,
   relayBaseUrl,
   rememberPrivateRoutes,
+  searchesPrivately,
+  withPrivateWebSearch,
 } from "../src/private-inference.js";
 import { createStreamOtari } from "../src/stream-otari.js";
 
@@ -275,6 +277,7 @@ describe("private offerings Otari lists", () => {
       protocol: "ehbp",
       relay: "/api/v1/tinfoil/",
       model: "gpt-oss-120b",
+      webSearch: true,
     });
     expect(toProviderModel(tee).name).toBe("GPT OSS 120B · TEE");
     expect(privateOnly.private?.model).toBe("llama3-3-70b");
@@ -315,5 +318,154 @@ describe("private offerings Otari lists", () => {
     expect(isPrivateSelection("private-a:model-x")).toBe(true);
     rememberPrivateRoutes([]);
     expect(isPrivateSelection("private-a:model-x")).toBe(false);
+  });
+});
+
+describe("the enclave's own web search", () => {
+  const CHAT = `${RELAY}/chat/completions`;
+
+  function recorder() {
+    const sent: { url: string; body: Record<string, unknown> }[] = [];
+    const inner = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      sent.push({ url: request.url, body: JSON.parse(await request.text()) });
+      return new Response("{}");
+    }) as typeof fetch;
+    return { sent, inner };
+  }
+
+  it("is turned on in a chat completion before it is sealed, with the PII filter", async () => {
+    const { sent, inner } = recorder();
+    await withPrivateWebSearch(inner, { piiFilter: true })(CHAT, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-oss-120b", messages: [] }),
+    });
+
+    expect(sent[0].body).toEqual({
+      model: "gpt-oss-120b",
+      messages: [],
+      web_search_options: {},
+      pii_check_options: {},
+    });
+  });
+
+  it("leaves the PII filter out when it is off, and keeps options a request already set", async () => {
+    const { sent, inner } = recorder();
+    const options = { search_context_size: "high" };
+    await withPrivateWebSearch(inner, { piiFilter: false })(CHAT, {
+      method: "POST",
+      body: JSON.stringify({ model: "m", web_search_options: options }),
+    });
+
+    expect(sent[0].body).toEqual({ model: "m", web_search_options: options });
+  });
+
+  it("leaves requests other than chat completions as they are", async () => {
+    const { sent, inner } = recorder();
+    await withPrivateWebSearch(inner, { piiFilter: true })(
+      `${RELAY}/embeddings`,
+      { method: "POST", body: JSON.stringify({ model: "m", input: "x" }) },
+    );
+
+    expect(sent[0].body).toEqual({ model: "m", input: "x" });
+  });
+
+  it("is off for a private model Otari does not list as a chat model", () => {
+    const models = parseStandardModelList({
+      data: [
+        {
+          id: "mistral/voxtral-small-24b",
+          type: "speech",
+          private_only: true,
+          private_inference: [
+            {
+              selector: "tinfoil:voxtral-small-24b",
+              protocol: "ehbp",
+              relay: "/api/v1/tinfoil/",
+              model: "voxtral-small-24b",
+            },
+          ],
+        },
+        {
+          id: "openai/gpt-oss-120b",
+          type: "chat",
+          private_only: true,
+          private_inference: [
+            {
+              selector: "tinfoil:gpt-oss-120b",
+              protocol: "ehbp",
+              relay: "/api/v1/tinfoil/",
+              model: "gpt-oss-120b",
+            },
+          ],
+        },
+      ],
+    });
+    rememberPrivateRoutes(models);
+
+    expect(searchesPrivately("tinfoil:voxtral-small-24b")).toBe(false);
+    expect(searchesPrivately("tinfoil:gpt-oss-120b")).toBe(true);
+    rememberPrivateRoutes([]);
+    // A selector from OTARI_MODELS has no listing to say otherwise.
+    expect(searchesPrivately("tinfoil:gpt-oss-120b")).toBe(true);
+    expect(searchesPrivately("openai:gpt-5")).toBe(false);
+  });
+
+  it("is turned on only where the stream is given it and the model can search", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const sealed = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(await new Request(input, init).text()));
+      return new Response("{}");
+    }) as typeof fetch;
+    const delegate = (
+      sentModel: Model<"openai-completions">,
+      _context: unknown,
+      options?: SimpleStreamOptions,
+    ): AssistantMessageEventStream => {
+      const stream = createAssistantMessageEventStream();
+      void options
+        ?.fetch?.(`${sentModel.baseUrl}/chat/completions`, {
+          method: "POST",
+          body: JSON.stringify({ model: sentModel.id }),
+        })
+        .finally(() => stream.end());
+      return stream;
+    };
+    const send = async (id: string, search?: { piiFilter: boolean }) => {
+      const stream = createStreamOtari(
+        new Set(),
+        delegate,
+        undefined,
+        () => sealed,
+        search,
+      )({ ...model, id }, { messages: [] } as never);
+      for await (const _ of stream) {
+        // drain
+      }
+    };
+    rememberPrivateRoutes([
+      {
+        id: "tinfoil:voxtral-small-24b",
+        source: "standard",
+        private: {
+          protocol: "ehbp",
+          relay: "/api/v1/tinfoil/",
+          model: "voxtral-small-24b",
+          webSearch: false,
+        },
+      },
+    ]);
+
+    await send("tinfoil:gpt-oss-120b", { piiFilter: false });
+    await send("tinfoil:gpt-oss-120b");
+    await send("tinfoil:voxtral-small-24b", { piiFilter: false });
+    rememberPrivateRoutes([]);
+
+    expect(bodies).toEqual([
+      { model: "gpt-oss-120b", web_search_options: {} },
+      { model: "gpt-oss-120b" },
+      { model: "voxtral-small-24b" },
+    ]);
   });
 });

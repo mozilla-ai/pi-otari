@@ -1,5 +1,5 @@
 import type { GatewayToolState } from "./gateway-tools.js";
-import { isPrivateSelection } from "./private-inference.js";
+import { isPrivateSelection, searchesPrivately } from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -84,10 +84,13 @@ export function createLifecycle(
   const updateStatus = () => {
     if (!shown) return;
     const { ctx, provider, id } = shown;
-    // A private model's requests are sealed, so Otari runs no tool for them.
+    // A private model's requests are sealed, so Otari runs no tool for them;
+    // the enclave runs its own web search instead.
     const offered =
       id && isPrivateSelection(id)
-        ? " · TEE"
+        ? getState().config?.webSearch && searchesPrivately(id)
+          ? " · TEE · web search"
+          : " · TEE"
         : gatewayTools
             .filter((state) => state.offered)
             .map((state) => ` · ${state.tool.label}`)

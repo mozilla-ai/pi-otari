@@ -19,6 +19,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  webSearchPiiFilter: true,
 };
 
 /** A tools catalog with nothing to offer: discovery probes it after /models. */
