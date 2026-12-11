@@ -139,6 +139,8 @@ For these models the extension does not use Otari's chat completions route. It v
 
 Pi's own tools, such as reading files and running commands, work as with any model: they run on your machine, and their results travel encrypted. Otari's [web search and web fetch](#web-search-and-web-fetch) are never declared on these models, because Otari cannot run a tool for a request it cannot read.
 
+The enclave searches the web itself instead. For a private chat model, each request turns on Tinfoil's [web search](https://docs.tinfoil.sh/guides/web-search) before the body is encrypted, and the status line shows `TEE · web search`. The model decides whether to search; the search runs inside the enclave and sends its queries to Exa, a search provider that keeps no data, so neither Otari nor Tinfoil sees a query, and Exa sees the enclave rather than you. Queries are passed through Tinfoil's PII filter first, which masks the personal data it detects; set `OTARI_WEB_SEARCH_PII_FILTER=off` to send them as the model wrote them. Citations arrive as links in the answer. Tinfoil charges a search fee once per request that searched, however many searches it ran, and Otari bills it with the request; a request that did not search costs nothing extra. `OTARI_WEB_SEARCH=off` turns this off along with Otari's own web search.
+
 Otari lists them where it serves the relay and the workspace's organization allows private inference. A deployment that serves the relay but does not list private offerings yet can still be used by naming a model in `OTARI_MODELS`, for example `OTARI_MODELS=tinfoil:gpt-oss-120b`, which is sent through Tinfoil's relay. The extension speaks Tinfoil's protocol, and leaves out an offering whose protocol it does not. Tinfoil's SDK is loaded only when one of these models is first used.
 
 Run `/attest` while a TEE model is selected to verify the enclave on demand and keep the record in the session. The record uses the values Otari reports in `enclave_attestation` from `GET /api/v1/usage`: the enclave host, TLS and HPKE keys, hardware measurement type, the enclave measurement fingerprint, the code release and its digest, the verifier and when it verified. The session entry shows the full values, so it can be compared without expanding it. A failed verification is recorded too, with the error that stopped it; Tinfoil's SDK resets its verification document on failure, so no partial steps remain. The command verifies the same client the next request uses, so a successful `/attest` is not a separate check.
@@ -237,7 +239,8 @@ HTTP is accepted only for loopback development endpoints.
 | `OTARI_BASE_URL` | `https://api.otari.ai/api/v1` | OpenAI-compatible base URL, including the gateway's API prefix; a gateway chosen at `/login otari` wins |
 | `OTARI_DISCOVERY_TIMEOUT_MS` | `5000` | Discovery timeout from 1000 to 30000 ms |
 | `OTARI_MODELS` | none | Conditional fallback or additional model selectors |
-| `OTARI_WEB_SEARCH` | `on` | Declare Otari's gateway-run web search tool on Otari requests; `off` disables it |
+| `OTARI_WEB_SEARCH` | `on` | Declare Otari's gateway-run web search tool on Otari requests, and turn on the enclave's own [web search](#private-inference) for private models; `off` disables both |
+| `OTARI_WEB_SEARCH_PII_FILTER` | `on` | Mask personal data in a private model's web search queries; `off` sends them as written |
 | `OTARI_WEB_FETCH` | `on` | Declare Otari's gateway-run web fetch tool on Otari requests; `off` disables it |
 | `OTARI_GUARDRAILS` | on | `off` disables [guardrails](#guardrails) enforcement |
 | `OTARI_HOOK_BIN` | `otari` on `PATH` | Path to the `otari` binary used for guardrails |

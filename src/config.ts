@@ -148,5 +148,9 @@ export function loadOtariConfig(
     officialHosted,
     webSearch: parseSwitch("OTARI_WEB_SEARCH", env.OTARI_WEB_SEARCH),
     webFetch: parseSwitch("OTARI_WEB_FETCH", env.OTARI_WEB_FETCH),
+    webSearchPiiFilter: parseSwitch(
+      "OTARI_WEB_SEARCH_PII_FILTER",
+      env.OTARI_WEB_SEARCH_PII_FILTER,
+    ),
   };
 }

@@ -6,7 +6,10 @@ import {
   wrapFetchWithGatewayTools,
 } from "./gateway-tools.js";
 import { selectorsToModels } from "./model-mapper.js";
-import { rememberPrivateRoutes } from "./private-inference.js";
+import {
+  type PrivateWebSearch,
+  rememberPrivateRoutes,
+} from "./private-inference.js";
 import {
   type Catalog,
   describeStale,
@@ -39,6 +42,8 @@ export interface ProviderCore {
   catalog: Catalog;
   /** Decorates the request fetch to declare Otari's gateway tools, if any. */
   wrapFetch: ((inner: typeof fetch) => typeof fetch) | undefined;
+  /** How a private model's own web search is turned on; unset when it is off. */
+  privateWebSearch: PrivateWebSearch | undefined;
   /** Replace the catalog with a known list, such as the last discovery. */
   setCatalog(ids: Iterable<string>): void;
   /**
@@ -133,6 +138,9 @@ export function createProviderCore(
                 }),
             })
         : undefined,
+    privateWebSearch: config.webSearch
+      ? { piiFilter: config.webSearchPiiFilter }
+      : undefined,
     setCatalog,
     async discover(token, baseUrl) {
       // Probe alongside discovery so a slow /tools never adds its own timeout
