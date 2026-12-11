@@ -67,21 +67,23 @@ export function requiresReasoningEffort(
 }
 
 /**
- * Pi's thinking levels mapped onto the efforts a model accepts: each level as
- * itself where the model takes it, else the nearest it does take, the next
- * higher first. A model that names none of Pi's levels, or whose efforts Otari
- * does not list, is sent each level unchanged.
+ * Expose only declared Pi-compatible efforts: each supported level maps to
+ * itself and unsupported levels map to null, so Pi hides and clamps them.
+ * A model that names none of Pi's levels, or whose efforts Otari does not
+ * list, still sends each level unchanged pending default-only support.
  *
  * Off is always either sent or hidden, never silently dropped. A model that
  * can stop reasoning maps off to `none`, so Pi sends `reasoning_effort: "none"`
  * instead of omitting it, which would leave the model reasoning at its
  * default. A model that cannot stop reasoning maps off to null: Pi hides off
- * and moves a session at off to minimal, which is sent as the lowest effort
- * the model takes.
+ * and moves a session at off to the lowest declared level.
  */
 export function thinkingLevelMapFor(
   efforts: readonly string[] | undefined,
-): { off?: "none" | null } & Record<keyof typeof THINKING_LEVEL_MAP, string> {
+): { off?: "none" | null } & Record<
+  keyof typeof THINKING_LEVEL_MAP,
+  string | null
+> {
   const off = acceptsNoReasoning(efforts)
     ? { off: "none" as const }
     : requiresReasoningEffort(efforts)
@@ -89,13 +91,10 @@ export function thinkingLevelMapFor(
       : {};
   const accepted = THINKING_LEVELS.filter((level) => efforts?.includes(level));
   if (accepted.length === 0) return { ...off, ...THINKING_LEVEL_MAP };
-  const mapped = {} as Record<keyof typeof THINKING_LEVEL_MAP, string>;
-  THINKING_LEVELS.forEach((level, index) => {
-    const higher = accepted.find(
-      (effort) => THINKING_LEVELS.indexOf(effort) >= index,
-    );
-    mapped[level] = higher ?? (accepted.at(-1) as string);
-  });
+  const mapped = {} as Record<keyof typeof THINKING_LEVEL_MAP, string | null>;
+  for (const level of THINKING_LEVELS) {
+    mapped[level] = accepted.includes(level) ? level : null;
+  }
   return { ...off, ...mapped };
 }
 
