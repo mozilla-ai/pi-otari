@@ -60,6 +60,37 @@ describe("package scaffold", () => {
     expect(pi.on).not.toHaveBeenCalledWith("tool_call", expect.anything());
   });
 
+  it.each([
+    [{}, ["web_search", "web_fetch"]],
+    [{ OTARI_WEB_SEARCH: "off" }, ["web_fetch"]],
+    [{ OTARI_WEB_FETCH: "off" }, ["web_search"]],
+    [{ OTARI_WEB_SEARCH: "off", OTARI_WEB_FETCH: "off" }, []],
+  ] as const)(
+    "adds web guidelines only for configured tools: %j",
+    async (env, names) => {
+      const on = vi.fn();
+      await createOtariExtension({ env, piVersion: "0.81.0" })(
+        extensionApi({ on }),
+      );
+      const handler = on.mock.calls.find(
+        ([name]) => name === "before_agent_start",
+      )?.[1];
+      expect(handler).toBeTypeOf("function");
+      const event = {
+        systemPromptOptions: { promptGuidelines: [] as string[] },
+      };
+      handler(event, { model: { provider: "otari", id: "test-model" } });
+      expect(event.systemPromptOptions.promptGuidelines).toHaveLength(
+        names.length,
+      );
+      for (const name of names) {
+        expect(event.systemPromptOptions.promptGuidelines.join("\n")).toContain(
+          name,
+        );
+      }
+    },
+  );
+
   it("routes subagents on Pi 0.99.0", async () => {
     const pi = extensionApi();
 

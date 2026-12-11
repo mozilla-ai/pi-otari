@@ -554,89 +554,99 @@ describe("Pi–Otari integration", () => {
     }
   });
 
-  it("declares Otari's web tools on completions when the gateway offers them", async () => {
-    let completionPayload: Record<string, unknown> | undefined;
-    const server = createServer(async (request, response) => {
-      expect(request.headers.authorization).toBe("Bearer tk_integration");
-      if (request.method === "GET" && request.url === "/api/v1/models") {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
-        return;
-      }
-      if (request.method === "GET" && request.url === "/api/v1/tools") {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify({
-            data: [
-              { id: "otari_web_search", available: true },
-              { id: "otari_web_fetch", available: true },
-            ],
-          }),
-        );
-        return;
-      }
-      if (
-        request.method === "POST" &&
-        request.url === "/api/v1/chat/completions"
-      ) {
-        completionPayload = await body(request);
-        sse(response, [
-          toolChunk({ role: "assistant", content: "done" }),
-          toolChunk({}, "stop"),
-        ]);
-        return;
-      }
-      response.writeHead(404).end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("Expected TCP server");
-
-    vi.stubEnv("OTARI_API_KEY", "tk_integration");
-    vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
-    const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-search-"));
-    const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
-    const resourceLoader = new DefaultResourceLoader({
-      cwd,
-      agentDir,
-      extensionFactories: [createOtariExtension()],
-    });
-    await resourceLoader.reload();
-    const { session } = await createAgentSession({
-      cwd,
-      agentDir,
-      resourceLoader,
-      sessionManager: SessionManager.inMemory(cwd),
-    });
-    try {
-      await session.modelRuntime.refresh({ allowNetwork: true });
-      const model = session.modelRuntime.getModel("otari", "test-model");
-      expect(model).toBeDefined();
-      if (!model) throw new Error("Expected Otari model");
-      await session.setModel(model);
-      await session.prompt("Reply with done.");
-
-      // Pi's own function tools stay declared; the gateway's are appended.
-      expect(completionPayload?.tools).toEqual(
-        expect.arrayContaining([
-          { type: "otari_web_search" },
-          { type: "otari_web_fetch" },
-        ]),
-      );
-      const tools = completionPayload?.tools as Array<{ type: string }>;
-      expect(tools.some((tool) => tool.type === "function")).toBe(true);
-      expect(session.state.messages.at(-1)).toMatchObject({
-        role: "assistant",
-        stopReason: "stop",
+  it.each([true, false])(
+    "declares and recommends web tools (tools catalog: %s)",
+    async (hasCatalog) => {
+      let completionPayload: Record<string, unknown> | undefined;
+      const server = createServer(async (request, response) => {
+        expect(request.headers.authorization).toBe("Bearer tk_integration");
+        if (request.method === "GET" && request.url === "/api/v1/models") {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
+          return;
+        }
+        if (
+          hasCatalog &&
+          request.method === "GET" &&
+          request.url === "/api/v1/tools"
+        ) {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({
+              data: [
+                { id: "otari_web_search", available: true },
+                { id: "otari_web_fetch", available: true },
+              ],
+            }),
+          );
+          return;
+        }
+        if (
+          request.method === "POST" &&
+          request.url === "/api/v1/chat/completions"
+        ) {
+          completionPayload = await body(request);
+          sse(response, [
+            toolChunk({ role: "assistant", content: "done" }),
+            toolChunk({}, "stop"),
+          ]);
+          return;
+        }
+        response.writeHead(404).end();
       });
-    } finally {
-      session.dispose();
-      server.close();
-      await once(server, "close");
-    }
-  });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Expected TCP server");
+
+      vi.stubEnv("OTARI_API_KEY", "tk_integration");
+      vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
+      const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-search-"));
+      const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
+      const resourceLoader = new DefaultResourceLoader({
+        cwd,
+        agentDir,
+        extensionFactories: [createOtariExtension()],
+      });
+      await resourceLoader.reload();
+      const { session } = await createAgentSession({
+        cwd,
+        agentDir,
+        resourceLoader,
+        sessionManager: SessionManager.inMemory(cwd),
+      });
+      try {
+        await session.modelRuntime.refresh({ allowNetwork: true });
+        const model = session.modelRuntime.getModel("otari", "test-model");
+        expect(model).toBeDefined();
+        if (!model) throw new Error("Expected Otari model");
+        await session.setModel(model);
+        await session.prompt("Reply with done.");
+
+        // Pi's own function tools stay declared; the gateway's are appended.
+        expect(completionPayload?.tools).toEqual(
+          expect.arrayContaining([
+            { type: "otari_web_search" },
+            { type: "otari_web_fetch" },
+          ]),
+        );
+        const tools = completionPayload?.tools as Array<{ type: string }>;
+        expect(tools.some((tool) => tool.type === "function")).toBe(true);
+        const messages = JSON.stringify(completionPayload?.messages);
+        expect(messages).toContain("web_search before curl, wget, or bash");
+        expect(messages).toContain("web_fetch before curl, wget, or bash");
+        expect(session.state.messages.at(-1)).toMatchObject({
+          role: "assistant",
+          stopReason: "stop",
+        });
+      } finally {
+        session.dispose();
+        server.close();
+        await once(server, "close");
+      }
+    },
+  );
 
   it("retries without the declaration when the gateway refuses web search", async () => {
     const completionTools: unknown[] = [];
