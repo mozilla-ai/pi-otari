@@ -371,6 +371,18 @@ describe("the enclave's own web search", () => {
     expect(sent[0].body).toEqual({ model: "m", input: "x" });
   });
 
+  it("keeps the body of a request passed as a Request", async () => {
+    const { sent, inner } = recorder();
+    await withPrivateWebSearch(inner, { piiFilter: true })(
+      new Request(`${RELAY}/embeddings`, {
+        method: "POST",
+        body: JSON.stringify({ model: "m", input: "x" }),
+      }),
+    );
+
+    expect(sent[0].body).toEqual({ model: "m", input: "x" });
+  });
+
   it("is off for a private model Otari does not list as a chat model", () => {
     const models = parseStandardModelList({
       data: [

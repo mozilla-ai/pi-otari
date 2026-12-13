@@ -178,6 +178,7 @@ export function createLifecycle(
     refreshStatus: updateStatus,
     recheckModel() {
       if (shown) warnIfStale(shown.ctx, shown);
+      updateStatus();
     },
   };
 }

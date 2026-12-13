@@ -155,7 +155,7 @@ export function withPrivateWebSearch(
   return (async (input, init) => {
     const request = new Request(input, init);
     if (!new URL(request.url).pathname.endsWith("/chat/completions")) {
-      return inner(input, init);
+      return inner(request);
     }
     let text = await request.text();
     let body: unknown;

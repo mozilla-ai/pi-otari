@@ -281,11 +281,14 @@ describe("omp lifecycle UI", () => {
     await handlers.get("session_start")?.({}, ctx);
     expect(ctx.ui.notify).not.toHaveBeenCalled();
     catalog.add("openai:gpt-5");
+    const drawn = vi.mocked(ctx.ui.setStatus).mock.calls.length;
     ui.recheckModel();
     expect(ctx.ui.notify).toHaveBeenCalledWith(
       expect.stringContaining("openai:old"),
       "warning",
     );
+    // Discovery may change what the model offers, such as private web search.
+    expect(vi.mocked(ctx.ui.setStatus).mock.calls.length).toBe(drawn + 1);
   });
 
   it("shows a diagnostic reported before the session started", async () => {
