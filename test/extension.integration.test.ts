@@ -554,9 +554,15 @@ describe("Pi–Otari integration", () => {
     }
   });
 
-  it.each(["available", "unavailable", "missing", "error"] as const)(
-    "recommends only confirmed web tools (tools catalog: %s)",
-    async (catalog) => {
+  it.each([
+    ["available", false],
+    ["available", true],
+    ["unavailable", false],
+    ["missing", false],
+    ["error", false],
+  ] as const)(
+    "recommends only confirmed web tools (tools catalog: %s, custom SYSTEM.md: %s)",
+    async (catalog, customPrompt) => {
       let completionPayload: Record<string, unknown> | undefined;
       const server = createServer(async (request, response) => {
         expect(request.headers.authorization).toBe("Bearer tk_integration");
@@ -606,6 +612,11 @@ describe("Pi–Otari integration", () => {
       vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
       const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-search-"));
       const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
+      // A custom prompt replaces Pi's default rules, which must not take the
+      // guidelines with them.
+      if (customPrompt) {
+        await writeFile(join(agentDir, "SYSTEM.md"), "You are a custom agent.");
+      }
       const resourceLoader = new DefaultResourceLoader({
         cwd,
         agentDir,
@@ -642,6 +653,7 @@ describe("Pi–Otari integration", () => {
         const tools = completionPayload?.tools as Array<{ type: string }>;
         expect(tools.some((tool) => tool.type === "function")).toBe(true);
         const messages = JSON.stringify(completionPayload?.messages);
+        if (customPrompt) expect(messages).toContain("You are a custom agent.");
         for (const tool of ["web_search", "web_fetch"]) {
           if (catalog === "available") {
             expect(messages).toContain(`${tool} before curl, wget, or bash`);

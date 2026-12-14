@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOtariExtension } from "../src/index.js";
 import type { RuntimeState } from "../src/types.js";
+import { WEB_GUIDELINES_SECTION } from "../src/web-guidelines.js";
 
 function extensionApi(
   overrides: Partial<Record<keyof ExtensionAPI, unknown>> = {},
@@ -101,17 +102,18 @@ describe("package scaffold", () => {
         ([name]) => name === "before_agent_start",
       )?.[1];
       expect(handler).toBeTypeOf("function");
-      const event = {
-        systemPromptOptions: { promptGuidelines: [] as string[] },
-      };
+      const event: {
+        systemPromptOptions: { sections?: Record<string, string> };
+      } = { systemPromptOptions: {} };
       handler(event, { model: { provider: "otari", id: "test-model" } });
-      expect(event.systemPromptOptions.promptGuidelines).toHaveLength(
-        names.length,
-      );
+      const rules = (
+        event.systemPromptOptions.sections?.[WEB_GUIDELINES_SECTION] ?? ""
+      )
+        .split("\n")
+        .filter(Boolean);
+      expect(rules).toHaveLength(names.length);
       for (const name of names) {
-        expect(event.systemPromptOptions.promptGuidelines.join("\n")).toContain(
-          name,
-        );
+        expect(rules.join("\n")).toContain(name);
       }
     },
   );
