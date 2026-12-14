@@ -20,13 +20,29 @@ import {
 
 const OTARI = { provider: "otari", id: "test-model" };
 
-function setup() {
+/**
+ * Both tools enabled and, unless discovered is false, confirmed available.
+ * With discovered false they stay as created, before any probe.
+ */
+function setup({
+  discovered = true,
+  config = { webSearch: true, webFetch: true },
+}: {
+  discovered?: boolean;
+  config?: { webSearch: boolean; webFetch: boolean };
+} = {}) {
   const search = new GatewayToolState(WEB_SEARCH);
   const fetch = new GatewayToolState(WEB_FETCH);
-  search.probed("available");
-  fetch.probed("available");
+  if (discovered) {
+    search.probed("available");
+    fetch.probed("available");
+  }
   const on = vi.fn();
-  registerWebGuidelines({ on } as unknown as ExtensionAPI, [search, fetch]);
+  registerWebGuidelines(
+    { on } as unknown as ExtensionAPI,
+    [search, fetch],
+    config,
+  );
   expect(on).toHaveBeenCalledWith("before_agent_start", expect.any(Function));
   const handler = on.mock.calls[0][1] as (
     event: BeforeAgentStartEvent,
@@ -45,26 +61,46 @@ function setup() {
     return event.systemPromptOptions.sections ?? {};
   };
   /** The guidelines the hook adds, one per entry. */
-  const run = (model?: { provider: string; id: string }) =>
+  const run = (model: { provider: string; id: string } = OTARI) =>
     (sections(model)[WEB_GUIDELINES_SECTION] ?? "").split("\n").filter(Boolean);
   return { search, fetch, run, sections };
 }
 
 describe("web tool prompt guidelines", () => {
-  it("adds no guidance before discovery or when the tools catalog is unknown", () => {
-    const { search, fetch, run, sections } = setup();
-    search.probed("unknown");
-    fetch.probed("unknown");
+  it("adds no guidance before discovery", () => {
+    const { search, fetch, sections } = setup({ discovered: false });
     expect(search.active).toBe(true);
     expect(fetch.active).toBe(true);
     expect(sections(OTARI, { other: "Existing" })).toEqual({
       other: "Existing",
     });
+  });
+
+  it("adds no guidance when the tools catalog is unknown, even once accepted", () => {
+    const { search, fetch, run } = setup();
+    search.probed("unknown");
+    fetch.probed("unknown");
+    expect(run()).toEqual([]);
 
     search.accept();
     fetch.accept();
     expect(run()).toEqual([]);
   });
+
+  it.each([
+    [{ webSearch: false, webFetch: true }, "web_search", 1],
+    [{ webSearch: true, webFetch: false }, "web_fetch", 1],
+    [{ webSearch: false, webFetch: false }, "web_", 0],
+  ])(
+    "never recommends a tool the configuration turned off: %j",
+    (config, omitted, count) => {
+      // The catalog confirms both, so only the configuration filters.
+      const { search, fetch, run } = setup({ config });
+      expect([search.offered, fetch.offered]).toEqual([true, true]);
+      expect(run()).toHaveLength(count);
+      expect(run().join("\n")).not.toContain(omitted);
+    },
+  );
 
   it("prefers only tools confirmed available by the gateway catalog", () => {
     const { run } = setup();
@@ -148,12 +184,9 @@ describe("web tool prompt guidelines", () => {
   });
 
   it("does not guide a session without a selected model", () => {
-    const { sections } = setup();
-    const event = { systemPromptOptions: {} };
-    const handler = vi.fn();
-    registerWebGuidelines({ on: handler } as unknown as ExtensionAPI, []);
-    handler.mock.calls[0][1](event, {});
-    expect(event.systemPromptOptions).toEqual({});
-    expect(sections(null)).toEqual({});
+    expect(setup().sections(null, { other: "Existing" })).toEqual({
+      other: "Existing",
+    });
+    expect(setup().sections(null)).toEqual({});
   });
 });

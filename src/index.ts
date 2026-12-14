@@ -109,10 +109,7 @@ export function createOtariExtension(
       catalog,
       gatewayTools,
     });
-    registerWebGuidelines(
-      pi,
-      gatewayTools.filter((state) => config[state.tool.configKey]),
-    );
+    registerWebGuidelines(pi, gatewayTools, config);
     registerAttestationCommand(pi);
     routing?.registerSubagentRouting(pi, config, {
       fetch: dependencies.fetch ?? fetch,

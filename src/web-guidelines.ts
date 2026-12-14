@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GatewayToolState } from "./gateway-tools.js";
 import { isPrivateSelection } from "./private-inference.js";
+import type { OtariConfig } from "./types.js";
 
 /**
  * The system-prompt section that carries the guidelines. Pi renders custom
@@ -10,24 +11,37 @@ import { isPrivateSelection } from "./private-inference.js";
  */
 export const WEB_GUIDELINES_SECTION = "otari_web_tools";
 
-/** tools contains only the gateway tools enabled by the configuration. */
+/**
+ * The guideline bullets for a run on model, one per gateway tool that the
+ * configuration enables and the catalog confirmed, or undefined when none
+ * apply. Shared by the Pi and omp entries, which differ only in where they
+ * put the text.
+ */
+export function webGuidelines(
+  tools: readonly GatewayToolState[],
+  config: Pick<OtariConfig, "webSearch" | "webFetch">,
+  model: { provider: string; id: string } | undefined,
+): string | undefined {
+  if (model?.provider !== "otari" || isPrivateSelection(model.id)) {
+    return undefined;
+  }
+  // Recommend only tools confirmed by GET /tools. Requests may still
+  // optimistically declare unknown tools, but the prompt must not assume them.
+  const rules = tools
+    .filter((state) => config[state.tool.configKey] && state.offered)
+    .map((state) => `- ${state.tool.guideline}`);
+  return rules.length > 0 ? rules.join("\n") : undefined;
+}
+
 export function registerWebGuidelines(
   pi: ExtensionAPI,
   tools: readonly GatewayToolState[],
+  config: Pick<OtariConfig, "webSearch" | "webFetch">,
 ): void {
   pi.on("before_agent_start", (event, ctx) => {
-    if (ctx.model?.provider !== "otari" || isPrivateSelection(ctx.model.id)) {
-      return;
-    }
-
-    // Recommend only tools confirmed by GET /tools. Requests may still
-    // optimistically declare unknown tools, but the prompt must not assume them.
-    const rules = tools
-      .filter((state) => state.offered)
-      .map((state) => `- ${state.tool.guideline}`);
-    if (rules.length === 0) return;
+    const rules = webGuidelines(tools, config, ctx.model);
+    if (!rules) return;
     event.systemPromptOptions.sections ??= {};
-    event.systemPromptOptions.sections[WEB_GUIDELINES_SECTION] =
-      rules.join("\n");
+    event.systemPromptOptions.sections[WEB_GUIDELINES_SECTION] = rules;
   });
 }
