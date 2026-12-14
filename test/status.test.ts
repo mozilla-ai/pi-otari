@@ -16,6 +16,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  codeExecution: true,
 };
 
 function harness(

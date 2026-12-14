@@ -49,6 +49,8 @@ export interface OtariConfig {
   webSearch: boolean;
   /** Whether requests may declare Otari's gateway-run web fetch tool. */
   webFetch: boolean;
+  /** Whether requests may declare Otari's gateway-run code execution tool. */
+  codeExecution: boolean;
 }
 
 export interface DiscoveryResult {

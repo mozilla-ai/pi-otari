@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CODE_EXECUTION,
   GatewayToolState,
   probeGatewayTools,
   rejectionReason,
@@ -20,6 +21,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  codeExecution: true,
 };
 
 const json = (status: number, body: unknown): Response =>
@@ -87,6 +89,7 @@ describe("probeGatewayTools", () => {
         return toolsCatalog([
           { id: "otari_web_fetch", available: false },
           { id: "otari_web_search", available: true },
+          { id: "otari_code_execution", available: true },
         ]);
       },
     );
@@ -97,6 +100,7 @@ describe("probeGatewayTools", () => {
     );
     expect(availability(WEB_SEARCH.id)).toBe("available");
     expect(availability(WEB_FETCH.id)).toBe("unavailable");
+    expect(availability(CODE_EXECUTION.id)).toBe("available");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
@@ -548,6 +552,35 @@ describe("wrapFetchWithGatewayTools", () => {
       fetchTool.probed("unavailable");
       await wrapped(COMPLETIONS_URL, completionInit({}));
       expect(sentTools(0)).toEqual([{ type: "otari_web_search" }]);
+    });
+  });
+
+  describe("with code execution", () => {
+    function all() {
+      const states = [WEB_SEARCH, WEB_FETCH, CODE_EXECUTION].map(
+        (tool) => new GatewayToolState(tool),
+      );
+      return { ...harness(ok, states[0], states), code: states[2] };
+    }
+
+    it("declares it after the web tools", async () => {
+      const { wrapped, sentTools } = all();
+      await wrapped(COMPLETIONS_URL, completionInit({}));
+      expect(sentTools(0)).toEqual([
+        { type: "otari_web_search" },
+        { type: "otari_web_fetch" },
+        { type: "otari_code_execution" },
+      ]);
+    });
+
+    it("declares nothing for code execution when the catalog marks it unavailable", async () => {
+      const { wrapped, sentTools, code } = all();
+      code.probed("unavailable");
+      await wrapped(COMPLETIONS_URL, completionInit({}));
+      expect(sentTools(0)).toEqual([
+        { type: "otari_web_search" },
+        { type: "otari_web_fetch" },
+      ]);
     });
   });
 });

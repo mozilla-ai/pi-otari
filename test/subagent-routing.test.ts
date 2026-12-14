@@ -16,6 +16,7 @@ const config: OtariConfig = {
   officialHosted: false,
   webSearch: true,
   webFetch: true,
+  codeExecution: true,
 };
 
 const KNOWN = [
