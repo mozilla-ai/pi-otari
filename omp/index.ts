@@ -7,6 +7,7 @@ import type { OtariConfig, RuntimeState } from "../src/types.js";
 import { registerGuardrails } from "./guardrails.js";
 import { registerOtariProvider } from "./provider.js";
 import { registerLifecycleUI } from "./status.js";
+import { registerWebGuidelines } from "./web-guidelines.js";
 
 /**
  * omp entry point for the Otari extension. package.json declares it under
@@ -54,6 +55,7 @@ export default function otariExtension(pi: ExtensionAPI): void {
     gatewayTools,
     onDiagnostic: (diagnostic) => ui.reportDiagnostic(diagnostic),
   });
+  registerWebGuidelines(pi, gatewayTools, config);
   registerAttestationCommand(pi);
   state = { ...state, config };
   // Sessions served from omp's model cache never run discovery; fill the

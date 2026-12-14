@@ -424,6 +424,92 @@ describe("wrapFetchWithGatewayTools", () => {
       expect(fetchTool.active).toBe(false);
     });
 
+    describe("prompt guidelines", () => {
+      const prompt = [
+        "You are a coding assistant.",
+        "<rules>",
+        `- ${WEB_SEARCH.guideline}`,
+        `- ${WEB_FETCH.guideline}`,
+        "- Be concise in your responses",
+        "</rules>",
+      ].join("\n");
+      const transcript = (role = "system") => ({
+        messages: [
+          { role, content: prompt },
+          { role: "user", content: `quote ${WEB_FETCH.guideline}` },
+          {
+            role: "system",
+            content: `Updated system prompt section "rules":\n\n- ${WEB_FETCH.guideline}`,
+          },
+        ],
+      });
+      const messages = (bodies: string[], call: number) =>
+        JSON.parse(bodies[call]).messages as Array<{ content: string }>;
+
+      it("keeps the guidelines of every declared tool", async () => {
+        const { wrapped, fetcher } = both(ok);
+        const init = completionInit(transcript());
+        await wrapped(COMPLETIONS_URL, init);
+        const sent = JSON.parse(
+          String(vi.mocked(fetcher).mock.calls[0][1]?.body),
+        );
+        expect(sent.messages).toEqual(transcript().messages);
+      });
+
+      it.each(["system", "developer"])(
+        "removes a refused tool's guideline from the retry and later %s messages",
+        async (role) => {
+          const { wrapped, bodies } = both((call) =>
+            call === 1 ? json(403, { detail: FETCH_REFUSAL }) : ok(),
+          );
+          await wrapped(COMPLETIONS_URL, completionInit(transcript(role)));
+          expect(messages(bodies, 0)[0].content).toBe(prompt);
+          for (const call of [1, 2]) {
+            if (call === 2) {
+              await wrapped(COMPLETIONS_URL, completionInit(transcript(role)));
+            }
+            const sent = messages(bodies, call);
+            expect(sent[0].content).toBe(
+              [
+                "You are a coding assistant.",
+                "<rules>",
+                `- ${WEB_SEARCH.guideline}`,
+                "- Be concise in your responses",
+                "</rules>",
+              ].join("\n"),
+            );
+            // The user's own words are never touched.
+            expect(sent[1].content).toContain(WEB_FETCH.guideline);
+            expect(sent[2].content).toBe(
+              'Updated system prompt section "rules":\n',
+            );
+          }
+        },
+      );
+
+      it("removes guidelines once no tool is left to declare", async () => {
+        const { wrapped, bodies, search, fetchTool } = both(ok);
+        search.refuse(SEARCH_REFUSAL);
+        fetchTool.probed("unavailable");
+        await wrapped(COMPLETIONS_URL, completionInit(transcript()));
+        expect(JSON.parse(bodies[0]).tools).toBeUndefined();
+        expect(bodies[0]).not.toContain(WEB_SEARCH.guideline);
+      });
+
+      it("passes a request untouched when no tool is active and none is recommended", async () => {
+        const { wrapped, fetcher, search, fetchTool } = both(ok);
+        search.probed("unavailable");
+        fetchTool.probed("unavailable");
+        const init = completionInit({
+          messages: [
+            { role: "system", content: "You are a coding assistant." },
+          ],
+        });
+        await wrapped(COMPLETIONS_URL, init);
+        expect(vi.mocked(fetcher).mock.calls[0][1]).toBe(init);
+      });
+    });
+
     it("drops only fetch when the gateway refuses it and keeps search", async () => {
       const { wrapped, fetcher, sentTools, onRefused, search, fetchTool } =
         both((call) =>

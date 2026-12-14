@@ -2,6 +2,12 @@ import type { ExtensionAPI, ProviderConfig } from "@oh-my-pi/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { registerOtariProvider } from "../omp/provider.js";
 import { registerLifecycleUI } from "../omp/status.js";
+import { registerWebGuidelines } from "../omp/web-guidelines.js";
+import {
+  GatewayToolState,
+  WEB_FETCH,
+  WEB_SEARCH,
+} from "../src/gateway-tools.js";
 import type { Catalog } from "../src/staleness.js";
 import type { OtariConfig, RuntimeState } from "../src/types.js";
 
@@ -291,5 +297,44 @@ describe("omp lifecycle UI", () => {
     const ctx = context({ source: { kind: "api_key" } });
     await handlers.get("session_start")?.({}, ctx);
     expect(ctx.ui.notify).toHaveBeenCalledWith("early", "warning");
+  });
+});
+
+describe("omp web tool guidelines", () => {
+  function hook(config = { webSearch: true, webFetch: true }) {
+    const search = new GatewayToolState(WEB_SEARCH);
+    const fetchTool = new GatewayToolState(WEB_FETCH);
+    search.probed("available");
+    fetchTool.probed("available");
+    const on = vi.fn();
+    registerWebGuidelines(
+      { on } as unknown as ExtensionAPI,
+      [search, fetchTool],
+      config,
+    );
+    expect(on).toHaveBeenCalledWith("before_agent_start", expect.any(Function));
+    const handler = on.mock.calls[0][1];
+    const run = (model: { provider: string; id: string } | undefined) =>
+      handler(
+        { type: "before_agent_start", systemPrompt: ["Base prompt."] },
+        { model },
+      ) as { systemPrompt: string[] } | undefined;
+    return { run, search };
+  }
+
+  it("appends the confirmed tools' guidelines to omp's system prompt", () => {
+    const result = hook().run({ provider: "otari", id: "openai:gpt-5" });
+    expect(result?.systemPrompt).toEqual([
+      "Base prompt.",
+      `<otari_web_tools>\n- ${WEB_SEARCH.guideline}\n- ${WEB_FETCH.guideline}\n</otari_web_tools>`,
+    ]);
+  });
+
+  it("leaves the prompt alone for other providers, no model, or no confirmed tool", () => {
+    const { run, search } = hook({ webSearch: true, webFetch: false });
+    expect(run({ provider: "openai", id: "gpt-5" })).toBeUndefined();
+    expect(run(undefined)).toBeUndefined();
+    search.refuse("not enabled");
+    expect(run({ provider: "otari", id: "openai:gpt-5" })).toBeUndefined();
   });
 });
