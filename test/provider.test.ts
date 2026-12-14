@@ -141,28 +141,23 @@ describe("registerOtariProvider", () => {
 
     const [ergo, switchable] = registeredProvider(pi).getModels();
     expect(getSupportedThinkingLevels(ergo)).toEqual([
-      "minimal",
       "low",
       "medium",
       "high",
       "xhigh",
       "max",
     ]);
-    // A model that always reasons has no off, so a session left at off
-    // moves to minimal, which is sent as the model's lowest effort (low).
-    expect(clampThinkingLevel(ergo, "off")).toBe("minimal");
-    expect(ergo.thinkingLevelMap?.minimal).toBe("low");
+    // A model that always reasons moves off to its lowest declared level.
+    expect(clampThinkingLevel(ergo, "off")).toBe("low");
+    expect(ergo.thinkingLevelMap?.minimal).toBeNull();
     expect(ergo.thinkingLevelMap?.off).toBeNull();
     // A model that can stop reasoning sends off as none rather than nothing.
     expect(switchable.thinkingLevelMap?.off).toBe("none");
     expect(getSupportedThinkingLevels(switchable)).toEqual([
       "off",
-      "minimal",
       "low",
       "medium",
       "high",
-      "xhigh",
-      "max",
     ]);
   });
 

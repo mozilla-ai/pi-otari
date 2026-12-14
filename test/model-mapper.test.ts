@@ -260,28 +260,41 @@ describe("thinking levels a model accepts", () => {
     ]);
   });
 
-  it("map each Pi level to itself or the nearest accepted one, the next higher first", () => {
+  it("map declared Pi levels to themselves and hide unsupported levels", () => {
     expect(
       thinkingLevelMapFor(["none", "low", "high", "xhigh", "max"]),
     ).toEqual({
       off: "none",
-      minimal: "low",
+      minimal: null,
       low: "low",
-      medium: "high",
+      medium: null,
       high: "high",
       xhigh: "xhigh",
       max: "max",
     });
     expect(thinkingLevelMapFor(["low", "medium", "high"])).toEqual({
       off: null,
-      minimal: "low",
+      minimal: null,
       low: "low",
       medium: "medium",
       high: "high",
-      xhigh: "high",
-      max: "high",
+      xhigh: null,
+      max: null,
     });
   });
+
+  it.each(["minimal", "low", "medium", "high", "xhigh", "max"])(
+    "exposes only %s for a single-level model",
+    (effort) => {
+      const map = thinkingLevelMapFor([effort]);
+      expect(map.off).toBeNull();
+      for (const level of Object.keys(THINKING_LEVEL_MAP)) {
+        expect(map[level as keyof typeof THINKING_LEVEL_MAP]).toBe(
+          level === effort ? effort : null,
+        );
+      }
+    },
+  );
 
   it("send each level unchanged where Otari lists none Pi knows", () => {
     expect(thinkingLevelMapFor(undefined)).toEqual(THINKING_LEVEL_MAP);

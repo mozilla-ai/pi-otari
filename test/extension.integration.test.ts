@@ -54,91 +54,116 @@ describe("Pi–Otari integration", () => {
   beforeEach(() => vi.stubEnv("OTARI_GUARDRAILS", "off"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it("sends off as none to a model that can stop reasoning, and its lowest effort to one that cannot", async () => {
-    const sent = new Map<string, unknown>();
-    const server = createServer(async (request, response) => {
-      if (request.method === "GET" && request.url === "/api/v1/models") {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify({
-            data: [
-              {
-                id: "x/switchable",
-                supported_parameters: ["reasoning"],
-                reasoning: { supported_efforts: ["none", "low", "high"] },
-              },
-              {
-                id: "x/always",
-                supported_parameters: ["reasoning"],
-                reasoning: { supported_efforts: ["low", "high"] },
-              },
-            ],
-          }),
-        );
-        return;
-      }
-      if (
-        request.method === "POST" &&
-        request.url === "/api/v1/chat/completions"
-      ) {
-        const payload = await body(request);
-        if (!sent.has(payload.model as string))
+  it.each([
+    { efforts: ["low", "high"], fromMedium: "high" },
+    { efforts: ["low", "high", "xhigh", "max"], fromMedium: "high" },
+    { efforts: ["high"], fromMedium: "high" },
+    { efforts: ["low"], fromMedium: "low" },
+    { efforts: ["xhigh", "max"], fromMedium: "xhigh" },
+  ] as const)(
+    "offers declared levels $efforts and sends clamped selections and off correctly",
+    async ({ efforts, fromMedium }) => {
+      const sent = new Map<string, unknown>();
+      const server = createServer(async (request, response) => {
+        if (request.method === "GET" && request.url === "/api/v1/models") {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({
+              data: [
+                {
+                  id: "x/switchable",
+                  supported_parameters: ["reasoning"],
+                  reasoning: { supported_efforts: ["none", ...efforts] },
+                },
+                {
+                  id: "x/always",
+                  supported_parameters: ["reasoning"],
+                  reasoning: { supported_efforts: efforts },
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        if (
+          request.method === "POST" &&
+          request.url === "/api/v1/chat/completions"
+        ) {
+          const payload = await body(request);
           sent.set(
             payload.model as string,
             "reasoning_effort" in payload
               ? payload.reasoning_effort
               : "(omitted)",
           );
-        sse(response, [
-          toolChunk({ role: "assistant", content: "done" }),
-          toolChunk({}, "stop"),
-        ]);
-        return;
-      }
-      response.writeHead(404).end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("Expected TCP server");
+          sse(response, [
+            toolChunk({ role: "assistant", content: "done" }),
+            toolChunk({}, "stop"),
+          ]);
+          return;
+        }
+        response.writeHead(404).end();
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Expected TCP server");
 
-    vi.stubEnv("OTARI_API_KEY", "tk_integration");
-    vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
-    const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-integration-"));
-    const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
-    const resourceLoader = new DefaultResourceLoader({
-      cwd,
-      agentDir,
-      extensionFactories: [createOtariExtension()],
-    });
-    await resourceLoader.reload();
-    const { session } = await createAgentSession({
-      cwd,
-      agentDir,
-      resourceLoader,
-      sessionManager: SessionManager.inMemory(cwd),
-    });
-    try {
-      await session.modelRuntime.refresh({ allowNetwork: true });
-      for (const id of ["x/switchable", "x/always"]) {
-        const model = session.modelRuntime.getModel("otari", id);
-        if (!model) throw new Error(`Expected Otari model ${id}`);
-        await session.setModel(model);
-        session.setThinkingLevel("off");
-        await session.prompt("Reply with done.");
+      vi.stubEnv("OTARI_API_KEY", "tk_integration");
+      vi.stubEnv("OTARI_BASE_URL", `http://127.0.0.1:${address.port}/api/v1`);
+      const agentDir = await mkdtemp(join(tmpdir(), "pi-otari-integration-"));
+      const cwd = await mkdtemp(join(tmpdir(), "pi-otari-cwd-"));
+      const resourceLoader = new DefaultResourceLoader({
+        cwd,
+        agentDir,
+        extensionFactories: [createOtariExtension()],
+      });
+      await resourceLoader.reload();
+      const { session } = await createAgentSession({
+        cwd,
+        agentDir,
+        resourceLoader,
+        sessionManager: SessionManager.inMemory(cwd),
+      });
+      try {
+        await session.modelRuntime.refresh({ allowNetwork: true });
+        for (const id of ["x/switchable", "x/always"]) {
+          const model = session.modelRuntime.getModel("otari", id);
+          if (!model) throw new Error(`Expected Otari model ${id}`);
+          await session.setModel(model);
+          expect(session.getAvailableThinkingLevels()).toEqual(
+            id === "x/switchable" ? ["off", ...efforts] : [...efforts],
+          );
+          session.setThinkingLevel("off");
+          expect(session.thinkingLevel).toBe(
+            id === "x/switchable" ? "off" : efforts[0],
+          );
+          await session.prompt("Reply with done.");
+          expect(sent.get(id)).toBe(
+            id === "x/switchable" ? "none" : efforts[0],
+          );
+
+          // A stale unsupported selection becomes an actual declared level,
+          // not an alias that remains labelled medium in the picker.
+          session.setThinkingLevel("medium");
+          expect(session.thinkingLevel).toBe(fromMedium);
+          await session.prompt("Reply with done again.");
+          expect(sent.get(id)).toBe(fromMedium);
+
+          for (const effort of efforts) {
+            session.setThinkingLevel(effort);
+            expect(session.thinkingLevel).toBe(effort);
+            await session.prompt("Reply with done at this effort.");
+            expect(sent.get(id)).toBe(effort);
+          }
+        }
+      } finally {
+        session.dispose();
+        server.close();
       }
-      // Before, off sent no reasoning_effort to either model, so both kept
-      // reasoning at their default.
-      expect(sent.get("x/switchable")).toBe("none");
-      // x/always cannot stop reasoning: off is hidden, the session moves to
-      // minimal, and that is sent as the lowest effort it takes.
-      expect(sent.get("x/always")).toBe("low");
-    } finally {
-      session.dispose();
-      server.close();
-    }
-  });
+    },
+  );
 
   it("preserves the selected reasoning level and reports a rejected level without retrying", async () => {
     let completionCount = 0;

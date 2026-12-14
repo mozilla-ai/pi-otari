@@ -5,6 +5,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   createStreamOtari,
+  declaredReasoning,
   explainGatewayError,
   withConversationId,
 } from "../src/stream-otari.js";
@@ -138,5 +139,59 @@ describe("a rejected reasoning level", () => {
     const message = await rejectionFor(undefined);
     expect(message).toContain('rejected reasoning level "medium".');
     expect(message).not.toContain("sent as");
+  });
+});
+
+describe("a level the model does not declare", () => {
+  const model = {
+    id: "x/model",
+    name: "x/model",
+    api: "openai-completions",
+    provider: "otari",
+    baseUrl: "https://otari.test/api/v1",
+    reasoning: true,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 1000,
+    maxTokens: 100,
+    thinkingLevelMap: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: null,
+    },
+  } as Model<"openai-completions">;
+
+  it("moves to the next declared level up, else down, like Pi's picker", () => {
+    expect(declaredReasoning(model, "minimal")).toBe("low");
+    expect(declaredReasoning(model, "medium")).toBe("high");
+    expect(declaredReasoning(model, "max")).toBe("high");
+    expect(declaredReasoning(model, "low")).toBe("low");
+    expect(declaredReasoning(model, undefined)).toBeUndefined();
+  });
+
+  it("leaves a level alone where the map hides nothing", () => {
+    const open = { ...model, thinkingLevelMap: undefined };
+    expect(declaredReasoning(open, "medium")).toBe("medium");
+  });
+
+  it("sends the declared level when one bypasses Pi's session clamp", async () => {
+    let sent: unknown;
+    const delegate = (_model: unknown, _context: unknown, options: never) => {
+      sent = (options as { reasoning?: string }).reasoning;
+      const stream = createAssistantMessageEventStream();
+      stream.end();
+      return stream;
+    };
+    const stream = createStreamOtari(new Set(), delegate as never)(
+      model,
+      { messages: [] } as never,
+      { reasoning: "medium" },
+    );
+    for await (const _ of stream);
+    expect(sent).toBe("high");
   });
 });
