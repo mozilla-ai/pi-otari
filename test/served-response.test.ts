@@ -44,7 +44,19 @@ describe("parseCostUsd", () => {
   });
 
   it("rejects anything that is not a non-negative decimal string", () => {
-    for (const value of [undefined, null, 0.0124, "-1", "free", NaN, Infinity])
+    for (const value of [
+      undefined,
+      null,
+      0.0124,
+      "-1",
+      "free",
+      "",
+      "  ",
+      "NaN",
+      "Infinity",
+      NaN,
+      Infinity,
+    ])
       expect(parseCostUsd({ cost_usd: value })).toBeUndefined();
     expect(parseCostUsd(undefined)).toBeUndefined();
   });
@@ -110,6 +122,64 @@ describe("observeServedResponses", () => {
     const response = await observeServedResponses(inner, { onCost })(CHAT_URL, {
       method: "POST",
     });
+    expect(await response.text()).toBe(body);
+    expect(onCost).toHaveBeenCalledWith(0.0124);
+  });
+
+  it("reads the cost when the input is a Request", async () => {
+    const onCost = vi.fn();
+    const body = sse();
+    const response = await observeServedResponses(fetchWith(body), { onCost })(
+      new Request(CHAT_URL, { method: "POST", body: "{}" }),
+    );
+    expect(await response.text()).toBe(body);
+    expect(onCost).toHaveBeenCalledWith(0.0124);
+  });
+
+  it("reads a JSON body split across two chunks", async () => {
+    const onCost = vi.fn();
+    const payload = JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "hi" } }],
+      usage: { cost_usd: "1.250000" },
+    });
+    const split = payload.indexOf("cost_usd");
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(payload.slice(0, split)));
+        controller.enqueue(encoder.encode(payload.slice(split)));
+        controller.close();
+      },
+    });
+    const response = await observeServedResponses(
+      vi.fn(
+        async () =>
+          new Response(stream, {
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+      { onCost },
+    )(CHAT_URL, { method: "POST" });
+    expect(await response.text()).toBe(payload);
+    expect(onCost).toHaveBeenCalledWith(1.25);
+  });
+
+  it("reads SSE when a multi-byte character is split across chunks", async () => {
+    const onCost = vi.fn();
+    const body = sse().replace('"hi"', '"5 €"');
+    const bytes = new TextEncoder().encode(body);
+    const split = bytes.indexOf(0xe2) + 1;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, split));
+        controller.enqueue(bytes.slice(split));
+        controller.close();
+      },
+    });
+    const response = await observeServedResponses(
+      vi.fn(async () => new Response(stream, { headers: servedHeaders() })),
+      { onCost },
+    )(CHAT_URL, { method: "POST" });
     expect(await response.text()).toBe(body);
     expect(onCost).toHaveBeenCalledWith(0.0124);
   });

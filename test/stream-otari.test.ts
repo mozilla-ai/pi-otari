@@ -230,31 +230,55 @@ function assistantMessage(): AssistantMessage {
 }
 
 /** A delegate that performs the request, then answers with a catalog estimate. */
-function delegateThatFetches(): OtariDelegateStream {
+function delegateThatFetches(
+  finish: (
+    stream: ReturnType<typeof createAssistantMessageEventStream>,
+  ) => void = (stream) =>
+    stream.push({
+      type: "done",
+      reason: "stop",
+      message: assistantMessage(),
+    }),
+): OtariDelegateStream {
   return (_model, _context, options) => {
     const stream = createAssistantMessageEventStream();
     void (async () => {
-      const response = await (options?.fetch ?? fetch)(CHAT_URL, {
-        method: "POST",
-      });
-      await response.text();
-      stream.push({
-        type: "done",
-        reason: "stop",
-        message: assistantMessage(),
-      });
+      try {
+        const response = await (options?.fetch ?? fetch)(CHAT_URL, {
+          method: "POST",
+        });
+        await response.text();
+        finish(stream);
+      } catch (error) {
+        stream.push({
+          type: "error",
+          reason: "error",
+          error: {
+            ...assistantMessage(),
+            stopReason: "error",
+            errorMessage: `fetch failed: ${error}`,
+          },
+        });
+      }
       stream.end();
     })();
     return stream;
   };
 }
 
-async function runStream(fetcher: typeof fetch) {
+function newStreamOtari(
+  delegate: OtariDelegateStream = delegateThatFetches(),
+  wrapFetch?: (inner: typeof fetch) => typeof fetch,
+) {
+  return createStreamOtari(new Set(["test-model"]), delegate, wrapFetch);
+}
+
+async function runStream(
+  streamOtari: ReturnType<typeof createStreamOtari>,
+  fetcher: typeof fetch,
+) {
   const events = [];
-  const stream = createStreamOtari(
-    new Set(["test-model"]),
-    delegateThatFetches(),
-  )(
+  const stream = streamOtari(
     // SAFETY: the delegate ignores the transcript and reads only the model's
     // id and base URL, which the routing check needs.
     {
@@ -281,7 +305,8 @@ function otariResponse(body: string): typeof fetch {
 
 describe("withSettledCost", () => {
   it("replaces only the total and marks it as provider-reported", () => {
-    const result = withSettledCost(assistantMessage(), 0.123456);
+    const input = assistantMessage();
+    const result = withSettledCost(input, 0.123456);
     expect(result.usage.cost).toEqual({
       input: 0.003,
       output: 0.015,
@@ -291,7 +316,8 @@ describe("withSettledCost", () => {
       totalFromProvider: true,
     });
     expect(result.usage.input).toBe(1000);
-    expect(result.usage.cost.total).not.toBe(ESTIMATE);
+    expect(input.usage.cost.total).toBe(ESTIMATE);
+    expect(input.usage.cost.totalFromProvider).toBeUndefined();
   });
 });
 
@@ -307,7 +333,7 @@ describe("createStreamOtari settled cost", () => {
         '{"prompt_tokens":1000,"completion_tokens":1000,"cost_usd":"0.123456"}',
       ),
     );
-    const events = await runStream(fetcher);
+    const events = await runStream(newStreamOtari(), fetcher);
     const done = events.at(-1);
     expect(done?.type).toBe("done");
     if (done?.type !== "done") throw new Error("Expected a done event");
@@ -319,10 +345,66 @@ describe("createStreamOtari settled cost", () => {
     const fetcher = otariResponse(
       sse('{"prompt_tokens":1000,"completion_tokens":1000}'),
     );
-    const events = await runStream(fetcher);
+    const events = await runStream(newStreamOtari(), fetcher);
     const done = events.at(-1);
     if (done?.type !== "done") throw new Error("Expected a done event");
     expect(done.message.usage.cost.total).toBe(ESTIMATE);
     expect(done.message.usage.cost.totalFromProvider).toBeUndefined();
+  });
+
+  it("keeps each request's cost apart on one instance", async () => {
+    const streamOtari = newStreamOtari();
+    const priced = await runStream(
+      streamOtari,
+      otariResponse(sse('{"cost_usd":"0.123456"}')),
+    );
+    const unpriced = await runStream(
+      streamOtari,
+      otariResponse(sse('{"prompt_tokens":1000}')),
+    );
+    const first = priced.at(-1);
+    const second = unpriced.at(-1);
+    if (first?.type !== "done" || second?.type !== "done")
+      throw new Error("Expected done events");
+    expect(first.message.usage.cost.total).toBe(0.123456);
+    expect(second.message.usage.cost.total).toBe(ESTIMATE);
+    expect(second.message.usage.cost.totalFromProvider).toBeUndefined();
+  });
+
+  it("applies the cost when wrapFetch decorates the fetch", async () => {
+    const wrapFetch = vi.fn((inner: typeof fetch) => inner);
+    const events = await runStream(
+      newStreamOtari(undefined, wrapFetch),
+      otariResponse(sse('{"cost_usd":"0.123456"}')),
+    );
+    const done = events.at(-1);
+    if (done?.type !== "done") throw new Error("Expected a done event");
+    expect(wrapFetch).toHaveBeenCalledOnce();
+    expect(done.message.usage.cost.total).toBe(0.123456);
+    expect(done.message.usage.cost.totalFromProvider).toBe(true);
+  });
+
+  it("passes an error through without a settled cost", async () => {
+    const delegate = delegateThatFetches((stream) =>
+      stream.push({
+        type: "error",
+        reason: "error",
+        error: {
+          ...assistantMessage(),
+          stopReason: "error",
+          errorMessage: "upstream failed",
+        },
+      }),
+    );
+    const events = await runStream(
+      newStreamOtari(delegate),
+      otariResponse(sse('{"cost_usd":"0.123456"}')),
+    );
+    const last = events.at(-1);
+    if (last?.type !== "error") throw new Error("Expected an error event");
+    expect(last.error.errorMessage).toBe("upstream failed");
+    expect(last.error.usage.cost.total).toBe(ESTIMATE);
+    expect(last.error.usage.cost.totalFromProvider).toBeUndefined();
+    expect(events.some((event) => event.type === "done")).toBe(false);
   });
 });
