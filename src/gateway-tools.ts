@@ -21,6 +21,12 @@ export interface GatewayTool {
    * request that also defines its own function by this name is rejected.
    */
   reservedName: string;
+  /**
+   * The system-prompt rule recommending this tool, added only while the
+   * catalog confirms it. A request that does not declare the tool has it
+   * removed, so the model is never told to use a tool it was not given.
+   */
+  guideline: string;
 }
 
 export const WEB_SEARCH: GatewayTool = {
@@ -29,6 +35,8 @@ export const WEB_SEARCH: GatewayTool = {
   setting: "OTARI_WEB_SEARCH",
   configKey: "webSearch",
   reservedName: "web_search",
+  guideline:
+    "Use web_search before curl, wget, or bash for web research, company and market questions, and current events. Search for independent third-party coverage as well as first-party sources; fetching company sites alone is not sufficient research.",
 };
 
 export const WEB_FETCH: GatewayTool = {
@@ -37,6 +45,8 @@ export const WEB_FETCH: GatewayTool = {
   setting: "OTARI_WEB_FETCH",
   configKey: "webFetch",
   reservedName: "web_fetch",
+  guideline:
+    "Use web_fetch before curl, wget, or bash to read public web pages, especially JavaScript-rendered pages. Shell fetching can return only an empty HTML shell instead of the rendered content.",
 };
 
 /** In the order they are declared; a refusal is checked last tool first. */
@@ -210,6 +220,42 @@ function jsonBody(init?: RequestInit): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * messages with each guideline removed from its system and developer
+ * messages, as a bullet where Pi renders one, or the same array when none
+ * holds any.
+ */
+function withoutGuidelines(
+  messages: unknown,
+  guidelines: readonly string[],
+): unknown {
+  if (!Array.isArray(messages) || guidelines.length === 0) return messages;
+  let changed = false;
+  const result = messages.map((message) => {
+    const entry = record(message);
+    if (
+      (entry?.role !== "system" && entry?.role !== "developer") ||
+      typeof entry.content !== "string"
+    ) {
+      return message;
+    }
+    let content = entry.content;
+    for (const text of guidelines) {
+      content = content
+        .split(`- ${text}\n`)
+        .join("")
+        .split(`\n- ${text}`)
+        .join("")
+        .split(text)
+        .join("");
+    }
+    if (content === entry.content) return message;
+    changed = true;
+    return { ...entry, content };
+  });
+  return changed ? result : messages;
+}
+
 export interface GatewayToolsFetchOptions {
   /** Only completions sent to this deployment declare the tools. */
   baseUrl: string;
@@ -241,6 +287,10 @@ export interface GatewayToolsFetchOptions {
  * that attempt, since the gateway rejects the pair; the gateway's tool does
  * the same job.
  *
+ * Every attempt also removes the guideline of each tool it does not declare
+ * from the system messages, so the retry that follows a refusal, and every
+ * later request of the run, stops recommending the refused tool.
+ *
  * Requests that are not Otari completions, have no JSON string body (the SDK
  * always sends one), or already declare every tool pass through untouched.
  */
@@ -250,19 +300,37 @@ export function wrapFetchWithGatewayTools(
 ): Fetcher {
   return async (input, init) => {
     // Checked before parsing, since the body carries the whole transcript.
-    if (!tools.some((state) => state.active)) return inner(input, init);
+    const raw = typeof init?.body === "string" ? init.body : "";
+    const stale = tools.some(
+      (state) => !state.active && raw.includes(state.tool.guideline),
+    );
+    if (!stale && !tools.some((state) => state.active)) {
+      return inner(input, init);
+    }
     const body = isCompletionRequest(baseUrl, input, init)
       ? jsonBody(init)
       : undefined;
-    const own = Array.isArray(body?.tools) ? body.tools : [];
+    if (!body) return inner(input, init);
+    const own = Array.isArray(body.tools) ? body.tools : [];
     const declared = new Set(own.map((tool) => record(tool)?.type));
     let sent = tools.filter(
       (state) => state.active && !declared.has(state.tool.id),
     );
-    if (!body || sent.length === 0) return inner(input, init);
+    if (sent.length === 0 && !stale) return inner(input, init);
 
     const send = (states: GatewayToolState[]) => {
-      if (states.length === 0) return inner(input, init);
+      const withheld = tools
+        .filter((state) => !states.includes(state))
+        .filter((state) => !declared.has(state.tool.id))
+        .map((state) => state.tool.guideline);
+      const messages = withoutGuidelines(body.messages, withheld);
+      if (states.length === 0) {
+        if (messages === body.messages) return inner(input, init);
+        return inner(input, {
+          ...init,
+          body: JSON.stringify({ ...body, messages }),
+        });
+      }
       // The gateway's tool replaces a caller function of the name it reserves
       // (omp's built-in web_search, say), which would otherwise get the whole
       // request rejected. Dropping the gateway tool restores the caller's.
@@ -275,6 +343,7 @@ export function wrapFetchWithGatewayTools(
         ...init,
         body: JSON.stringify({
           ...body,
+          messages,
           tools: [...kept, ...states.map(({ tool }) => ({ type: tool.id }))],
         }),
       });

@@ -665,6 +665,7 @@ describe("Pi–Otari integration", () => {
 
   it("retries without the declaration when the gateway refuses web search", async () => {
     const completionTools: unknown[] = [];
+    const completionMessages: string[] = [];
     const server = createServer(async (request, response) => {
       if (request.method === "GET" && request.url === "/api/v1/models") {
         response.writeHead(200, { "content-type": "application/json" });
@@ -684,7 +685,9 @@ describe("Pi–Otari integration", () => {
         request.method === "POST" &&
         request.url === "/api/v1/chat/completions"
       ) {
-        completionTools.push((await body(request)).tools);
+        const payload = await body(request);
+        completionTools.push(payload.tools);
+        completionMessages.push(JSON.stringify(payload.messages));
         if (completionTools.length === 1) {
           response.writeHead(400, { "content-type": "application/json" });
           response.end(
@@ -741,6 +744,10 @@ describe("Pi–Otari integration", () => {
       expect(JSON.stringify(completionTools[1])).not.toContain(
         "otari_web_search",
       );
+      // The catalog confirmed search, so the run's prompt recommends it, but
+      // the retry no longer declares it and must not tell the model to use it.
+      expect(completionMessages[0]).toContain("web_search before curl");
+      expect(completionMessages[1]).not.toContain("web_search before curl");
       expect(session.state.messages.at(-1)).toMatchObject({
         role: "assistant",
         stopReason: "stop",
