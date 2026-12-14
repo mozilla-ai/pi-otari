@@ -58,6 +58,31 @@ function describeReasoningRejection(
   ].join("\n\n");
 }
 
+const LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/**
+ * Move a level the model's map hides (null) to the one Pi's picker would
+ * choose: the next declared level up, else the next one down. Pi's session
+ * clamps what the user picks, but a level can reach the stream without it,
+ * such as a subagent's `:level` suffix, and a null map entry is otherwise
+ * sent as the raw level, which the model rejects.
+ */
+export function declaredReasoning(
+  model: Model<"openai-completions">,
+  level: SimpleStreamOptions["reasoning"],
+): SimpleStreamOptions["reasoning"] {
+  const map = model.thinkingLevelMap;
+  if (!level || map?.[level] !== null) return level;
+  const index = LEVELS.indexOf(level as (typeof LEVELS)[number]);
+  const declared = (candidate: (typeof LEVELS)[number]) =>
+    map[candidate] !== null;
+  return (
+    LEVELS.slice(index + 1).find(declared) ??
+    LEVELS.slice(0, index).reverse().find(declared) ??
+    level
+  );
+}
+
 /**
  * Explain a gateway error for a selector missing from the last discovered
  * list. Otari's own rejections carry their reason in a `detail` field, which
@@ -146,11 +171,14 @@ export function createStreamOtari(
     const requestModel: Model<"openai-completions"> = route
       ? { ...openAIModel, id: route.model, baseUrl: route.relayUrl }
       : openAIModel;
+    const reasoning = declaredReasoning(openAIModel, options?.reasoning);
+    const clamped: SimpleStreamOptions | undefined =
+      reasoning === options?.reasoning ? options : { ...options, reasoning };
     const streamOptions: SimpleStreamOptions | undefined = route
-      ? { ...options, fetch: privateFetch(route.relayUrl) }
+      ? { ...clamped, fetch: privateFetch(route.relayUrl) }
       : wrapFetch
-        ? { ...options, fetch: wrapFetch(options?.fetch ?? fetch) }
-        : options;
+        ? { ...clamped, fetch: wrapFetch(clamped?.fetch ?? fetch) }
+        : clamped;
 
     (async () => {
       try {
@@ -176,7 +204,7 @@ export function createStreamOtari(
               error: { ...event.error, errorMessage: explanation },
             });
           } else if (
-            options?.reasoning &&
+            reasoning &&
             /reasoning[_\s-]?effort|reasoning level|thinking level/i.test(
               message,
             )
@@ -187,7 +215,7 @@ export function createStreamOtari(
                 ...event.error,
                 errorMessage: describeReasoningRejection(
                   openAIModel,
-                  options.reasoning,
+                  reasoning,
                   message,
                 ),
               },
