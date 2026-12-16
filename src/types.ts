@@ -22,6 +22,8 @@ export interface PrivateRoute {
   relay: string;
   /** The model as the provider names it. */
   model: string;
+  /** Whether the provider's own web search can serve it, as Tinfoil's serves its chat models. */
+  webSearch?: boolean;
 }
 
 export interface OtariModel {
@@ -49,6 +51,8 @@ export interface OtariConfig {
   webSearch: boolean;
   /** Whether requests may declare Otari's gateway-run web fetch tool. */
   webFetch: boolean;
+  /** Whether a private model's own web search masks personal data in its queries. */
+  webSearchPiiFilter: boolean;
 }
 
 export interface DiscoveryResult {

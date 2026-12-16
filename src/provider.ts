@@ -116,6 +116,8 @@ export function registerOtariProvider(
         core.catalog,
         streams.streamSimple,
         core.wrapFetch,
+        undefined,
+        core.privateWebSearch,
       ),
     },
   });
