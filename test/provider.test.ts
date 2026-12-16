@@ -83,6 +83,27 @@ async function restoreCached(
 }
 
 describe("registerOtariProvider", () => {
+  it("limits the picker in launcher order while retaining discovered models", async () => {
+    const pi = fakePi();
+    const settings = loadOtariConfig({
+      OTARI_MODELS: "b,a",
+      OTARI_MODELS_ONLY: "1",
+    });
+    registerOtariProvider(pi, settings, []);
+    const provider = registeredProvider(pi);
+    await restoreCached(
+      provider,
+      ["a", "b", "c"].map((id) => cachedModel(settings.baseUrl, id)),
+    );
+    const models = provider.getModels();
+    expect(models.map((model) => model.id)).toContain("c");
+    expect(
+      provider.filterModels?.(models, undefined).map((model) => model.id),
+    ).toEqual(["b", "a"]);
+    settings.onlyEnvironmentModels = false;
+    expect(provider.filterModels?.(models, undefined)).toEqual(models);
+  });
+
   it("registers models with discovered reasoning capabilities", () => {
     const pi = fakePi();
     expect(

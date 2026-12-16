@@ -121,6 +121,11 @@ export OTARI_MODELS="anthropic:claude-sonnet-5,mistral:mistral-medium-3-5" # opt
 pi
 ```
 
+With `OTARI_MODELS_ONLY=1`, Pi limits its picker to the IDs in `OTARI_MODELS`,
+in that order. The Otari launcher sets this for coding models and personal additions. Discovery
+still updates model details and the full cache. Leave the flag unset to keep
+adding selectors alongside discovered models. The gateway still checks access.
+
 These selectors are registered as given, and Otari must have the corresponding provider and model enabled for the workspace. When discovery succeeds and its list does not include one of them, the extension warns once, naming the selector and, if the same model is listed under another provider prefix, the current selector to use instead. The entry itself stays registered until you update or remove it in `OTARI_MODELS` and restart Pi.
 
 ## Web search and web fetch

@@ -101,6 +101,16 @@ export function registerOtariProvider(
     models: core.staticModels.map((model) =>
       toRuntimeModel(model, config.baseUrl),
     ),
+    // Limit picker availability without replacing the discovery cache used by plain Pi.
+    filterModels: (current) => {
+      if (!config.onlyEnvironmentModels || !config.environmentModels.length)
+        return current;
+      const byId = new Map(current.map((model) => [model.id, model]));
+      return config.environmentModels.flatMap((id) => {
+        const model = byId.get(id);
+        return model ? [model] : [];
+      });
+    },
     fetchModels: async (context) => {
       followCredential(context.credential);
       const storedToken =

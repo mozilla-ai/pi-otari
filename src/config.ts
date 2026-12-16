@@ -145,6 +145,10 @@ export function loadOtariConfig(
     token,
     discoveryTimeoutMs: parseTimeout(env.OTARI_DISCOVERY_TIMEOUT_MS),
     environmentModels: parseModels(env.OTARI_MODELS),
+    onlyEnvironmentModels: parseSwitch(
+      "OTARI_MODELS_ONLY",
+      env.OTARI_MODELS_ONLY || "off",
+    ),
     officialHosted,
     webSearch: parseSwitch("OTARI_WEB_SEARCH", env.OTARI_WEB_SEARCH),
     webFetch: parseSwitch("OTARI_WEB_FETCH", env.OTARI_WEB_FETCH),
