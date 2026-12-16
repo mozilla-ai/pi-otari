@@ -147,7 +147,7 @@ export function loadOtariConfig(
     environmentModels: parseModels(env.OTARI_MODELS),
     onlyEnvironmentModels: parseSwitch(
       "OTARI_MODELS_ONLY",
-      env.OTARI_MODELS_ONLY || "off",
+      env.OTARI_MODELS_ONLY?.trim() || "off",
     ),
     officialHosted,
     webSearch: parseSwitch("OTARI_WEB_SEARCH", env.OTARI_WEB_SEARCH),
