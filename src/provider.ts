@@ -91,6 +91,7 @@ export function registerOtariProvider(
         ? storedDeployment(credential)
         : undefined) ?? fromEnvironment,
     );
+  let liveIds: Set<string> | undefined;
   const provider = createProvider({
     id: "otari",
     name: "Otari",
@@ -101,6 +102,17 @@ export function registerOtariProvider(
     models: core.staticModels.map((model) =>
       toRuntimeModel(model, config.baseUrl),
     ),
+    // Limit picker availability without replacing the discovery cache used by plain Pi.
+    filterModels: (current) => {
+      if (!config.onlyEnvironmentModels || !config.environmentModels.length)
+        return current;
+      const byId = new Map(current.map((model) => [model.id, model]));
+      return config.environmentModels.flatMap((id) => {
+        if (liveIds && !liveIds.has(id)) return [];
+        const model = byId.get(id);
+        return model ? [model] : [];
+      });
+    },
     fetchModels: async (context) => {
       followCredential(context.credential);
       const storedToken =
@@ -108,6 +120,8 @@ export function registerOtariProvider(
           ? context.credential.key
           : undefined;
       const discovered = await core.discover(storedToken ?? config.token);
+      if (config.onlyEnvironmentModels)
+        liveIds = new Set(discovered.map((model) => model.id));
       return discovered.map((model) => toRuntimeModel(model, config.baseUrl));
     },
     api: {

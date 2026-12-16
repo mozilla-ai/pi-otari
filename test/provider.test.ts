@@ -83,6 +83,54 @@ async function restoreCached(
 }
 
 describe("registerOtariProvider", () => {
+  it("limits the picker in launcher order while retaining discovered models", async () => {
+    const pi = fakePi();
+    const settings = loadOtariConfig({
+      OTARI_MODELS: "b,a",
+      OTARI_MODELS_ONLY: "1",
+    });
+    registerOtariProvider(pi, settings, []);
+    const provider = registeredProvider(pi);
+    await restoreCached(
+      provider,
+      ["a", "b", "c"].map((id) => cachedModel(settings.baseUrl, id)),
+    );
+    const models = provider.getModels();
+    expect(models.map((model) => model.id)).toContain("c");
+    expect(
+      provider.filterModels?.(models, undefined).map((model) => model.id),
+    ).toEqual(["b", "a"]);
+    settings.onlyEnvironmentModels = false;
+    expect(provider.filterModels?.(models, undefined)).toEqual(models);
+  });
+
+  it("drops unavailable launcher IDs after live discovery, including an empty result", async () => {
+    const pi = fakePi();
+    const settings = loadOtariConfig({
+      OTARI_MODELS: "v/coder,v/old",
+      OTARI_API_KEY: "tk_test",
+      OTARI_MODELS_ONLY: "1",
+    });
+    const data = [[{ id: "v/coder" }, { id: "v/other" }], []];
+    registerOtariProvider(pi, settings, [], {
+      fetch: vi.fn(async (url: string | URL | Request) =>
+        String(url).endsWith("/tools")
+          ? noTools.clone()
+          : Response.json({ data: data.shift() }),
+      ) as typeof fetch,
+    });
+    const provider = registeredProvider(pi);
+    const visible = () =>
+      provider
+        .filterModels?.(provider.getModels(), undefined)
+        .map((model) => model.id);
+    expect(visible()).toEqual(["v/coder", "v/old"]);
+    await provider.refreshModels?.(refreshContext());
+    expect(visible()).toEqual(["v/coder"]);
+    await provider.refreshModels?.(refreshContext());
+    expect(visible()).toEqual([]);
+  });
+
   it("registers models with discovered reasoning capabilities", () => {
     const pi = fakePi();
     expect(

@@ -121,7 +121,12 @@ export OTARI_MODELS="anthropic:claude-sonnet-5,mistral:mistral-medium-3-5" # opt
 pi
 ```
 
-These selectors are registered as given, and Otari must have the corresponding provider and model enabled for the workspace. When discovery succeeds and its list does not include one of them, the extension warns once, naming the selector and, if the same model is listed under another provider prefix, the current selector to use instead. The entry itself stays registered until you update or remove it in `OTARI_MODELS` and restart Pi.
+With `OTARI_MODELS_ONLY=1`, Pi limits its picker to the IDs in `OTARI_MODELS`,
+with the current and default models sometimes shown first. The Otari launcher sets this for coding models and personal additions. A successful refresh hides IDs the gateway no longer lists. Discovery
+still updates model details and the full cache. Leave the flag unset to keep
+adding selectors alongside discovered models. The gateway still checks access.
+
+In the default additive mode, selectors are registered as given, and Otari must have the corresponding provider and model enabled for the workspace. When discovery succeeds and its list does not include one of them, the extension warns once, naming the selector and, if the same model is listed under another provider prefix, the current selector to use instead. The entry itself stays registered until you update or remove it in `OTARI_MODELS` and restart Pi.
 
 ## Web search and web fetch
 
@@ -239,6 +244,7 @@ HTTP is accepted only for loopback development endpoints.
 | `OTARI_BASE_URL` | `https://api.otari.ai/api/v1` | OpenAI-compatible base URL, including the gateway's API prefix; a gateway chosen at `/login otari` wins |
 | `OTARI_DISCOVERY_TIMEOUT_MS` | `5000` | Discovery timeout from 1000 to 30000 ms |
 | `OTARI_MODELS` | none | Conditional fallback or additional model selectors |
+| `OTARI_MODELS_ONLY` | off | Restrict the Pi picker to the selected IDs when the list is nonempty |
 | `OTARI_WEB_SEARCH` | `on` | Declare Otari's gateway-run web search tool on Otari requests; `off` disables it |
 | `OTARI_WEB_FETCH` | `on` | Declare Otari's gateway-run web fetch tool on Otari requests; `off` disables it |
 | `OTARI_GUARDRAILS` | on | `off` disables [guardrails](#guardrails) enforcement |

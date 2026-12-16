@@ -4,6 +4,19 @@ import { ConfigError, loadOtariConfig } from "../src/config.js";
 const hosted = "https://api.otari.ai/api/v1";
 
 describe("loadOtariConfig", () => {
+  it("opts into picker filtering only with an explicit switch", () => {
+    for (const value of [undefined, "", " ", "off", "0"])
+      expect(
+        loadOtariConfig({ OTARI_MODELS_ONLY: value }).onlyEnvironmentModels,
+      ).toBe(false);
+    expect(
+      loadOtariConfig({ OTARI_MODELS_ONLY: "1" }).onlyEnvironmentModels,
+    ).toBe(true);
+    expect(() => loadOtariConfig({ OTARI_MODELS_ONLY: "maybe" })).toThrow(
+      ConfigError,
+    );
+  });
+
   it("uses hosted defaults and trims model selectors", () => {
     const config = loadOtariConfig({
       OTARI_API_KEY: "tk_test",
