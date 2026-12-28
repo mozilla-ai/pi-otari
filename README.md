@@ -51,7 +51,7 @@
 
 5. Run `/model` and select one of the enabled `otari` models.
 
-6. Send a prompt normally. No Otari-specific slash command is required. When an Otari model is selected, Pi's status area shows `Otari → <model-id>`.
+6. Send a prompt normally. Pi needs no Otari-specific slash command. When you select an Otari model, Pi's status area shows `Otari → <model-id>`.
 
 Pi sends requests for the selected provider to `${OTARI_BASE_URL}/chat/completions`, which is `https://api.otari.ai/api/v1/chat/completions` for hosted Otari. Local Pi tools continue to run according to your Pi configuration.
 
@@ -121,7 +121,29 @@ export OTARI_MODELS="anthropic:claude-sonnet-5,mistral:mistral-medium-3-5" # opt
 pi
 ```
 
-These selectors are registered as given, and Otari must have the corresponding provider and model enabled for the workspace. When discovery succeeds and its list does not include one of them, the extension warns once, naming the selector and, if the same model is listed under another provider prefix, the current selector to use instead. The entry itself stays registered until you update or remove it in `OTARI_MODELS` and restart Pi.
+With `OTARI_MODELS_ONLY=1`, Pi limits its picker to the IDs in `OTARI_MODELS`,
+with the current and default models sometimes shown first. The Otari launcher sets this for coding models and personal additions. A successful refresh hides IDs the gateway no longer lists. Discovery
+still updates model details and the full cache. Leave the flag unset to keep
+adding selectors alongside discovered models. The gateway still checks access.
+
+In the default additive mode, selectors are registered as given, and Otari must have the corresponding provider and model enabled for the workspace. When discovery succeeds and its list does not include one of them, the extension warns once, naming the selector and, if the same model is listed under another provider prefix, the current selector to use instead. The entry itself stays registered until you update or remove it in `OTARI_MODELS` and restart Pi.
+
+## Settled cost
+
+Otari prices each request with the workspace's own rates and bills its gateway-run tool charges. Pi's cost display normally uses rates from the model catalog, which cannot know the model a routing policy resolved or the tool charges. The extension replaces Pi's estimate with the amount Otari settled, so the footer, `/session` totals, and session statistics show the real charge.
+
+A priced Chat Completions response carries `usage.cost_usd` in its terminal usage event, as a six-decimal USD string. The extension reads it from the response stream and writes it to Pi's `usage.cost.total`, marking it `totalFromProvider`. Pi's catalog rates stay in the per-token fields, so the catalog becomes a fallback for the total.
+
+When Otari reports no cost, Pi keeps its catalog estimate. Otari reports no cost in these cases:
+
+- An unpriced model.
+- A gateway too old to report inline cost.
+- A stream cut before it settled.
+- A private `tinfoil:` model. Otari's relay cannot add `usage.cost_usd` to the encrypted response.
+
+The extension does not look up failed or abandoned streams afterwards. It makes no extra request.
+
+The feature is always on. It reads data the response already carries and adds no requests to Otari.
 
 ## Web search and web fetch
 
@@ -129,7 +151,7 @@ When the connected Otari deployment offers its gateway-run web tools, every Otar
 
 Fetch lets the model send GET requests to arbitrary public URLs, within the workspace's domain policy, and fetched pages can contain prompt injection. Turn it off with `OTARI_WEB_FETCH=off`, or restrict the workspace's allowed domains in Otari, if that outbound access is unacceptable.
 
-For non-private Otari models, the extension (in Pi and omp) adds system-prompt guidelines to prefer `web_search` for web research, company and market questions, and current events, including independent third-party coverage. It prefers `web_fetch` for reading public pages, especially JavaScript-rendered sites, before `curl`, `wget`, or `bash`. They go in their own `otari_web_tools` system-prompt section, so they also apply under a custom `SYSTEM.md` or `--system-prompt`. These are advisory rules, not shell restrictions, and only name tools that are enabled and confirmed available by the gateway's tools catalog. When the catalog is missing or unreachable, no web-tool guidelines are added, even though requests may still optimistically declare the tools. A refused tool's guideline is removed from the retried request and every later one, so the model is never told to use a tool it was not given; a model refresh must confirm availability again to restore it.
+For non-private Otari models, the extension (in Pi and omp) adds system-prompt guidelines to prefer `web_search` for web research, company and market questions, and current events, including independent third-party coverage. It prefers `web_fetch` for reading public pages, especially JavaScript-rendered sites, before `curl`, `wget`, or `bash`. They go in their own `otari_web_tools` system-prompt section, so they also apply under a custom `SYSTEM.md` or `--system-prompt`. These are advisory rules, not shell restrictions, and only name tools that are enabled and confirmed available by the gateway's tools catalog. When the catalog is missing or unreachable, no web-tool guidelines are added, even though requests may still optimistically declare the tools. A refused tool's guideline is removed from the retried request and every later one, so the model is never told to use a tool it was not given; a model refresh must confirm availability again to restore it. A private chat model gets one guideline instead, to prefer the enclave's [own web search](#private-inference), unless `OTARI_WEB_SEARCH=off`.
 
 The extension learns availability from the gateway's tools catalog (`GET {OTARI_BASE_URL}/tools`) whenever the model list refreshes, and Pi's status line shows `Otari → <model-id> · web search · web fetch`, naming each tool while it is offered. A deployment whose catalog route is unreachable, such as a hybrid gateway, is probed optimistically instead: requests keep declaring both tools until the gateway refuses one. When the first request after a refresh that declares a tool is rejected with a 400, 403, or 422, it is retried without the last tool the gateway has not yet accepted (fetch before search), and then without the next, until one attempt succeeds or none is left. The tool dropped just before a success was the problem (no search backend configured, fetch not enabled, the tool not allowed for the workspace, or a gateway too old to know it): it stays off until the next model refresh, and a warning names the gateway's reason. A tool dropped earlier than that is tried again on the next request, so one refused tool never switches off the other. If the same client error survives every retry, it is shown as usual and both tools stay on. Once the gateway has accepted a declaration, later errors never drop that tool.
 
@@ -241,6 +263,7 @@ HTTP is accepted only for loopback development endpoints.
 | `OTARI_BASE_URL` | `https://api.otari.ai/api/v1` | OpenAI-compatible base URL, including the gateway's API prefix; a gateway chosen at `/login otari` wins |
 | `OTARI_DISCOVERY_TIMEOUT_MS` | `5000` | Discovery timeout from 1000 to 30000 ms |
 | `OTARI_MODELS` | none | Conditional fallback or additional model selectors |
+| `OTARI_MODELS_ONLY` | off | Restrict the Pi picker to the selected IDs when the list is nonempty |
 | `OTARI_WEB_SEARCH` | `on` | Declare Otari's gateway-run web search tool on Otari requests, and turn on the enclave's own [web search](#private-inference) for private models; `off` disables both |
 | `OTARI_WEB_SEARCH_PII_FILTER` | `on` | Remove the contact details, account numbers and secrets Tinfoil detects in a private model's web search queries (names are kept); `off` sends them as written |
 | `OTARI_WEB_FETCH` | `on` | Declare Otari's gateway-run web fetch tool on Otari requests; `off` disables it |
@@ -261,6 +284,7 @@ Model requests using `otari/*` pass through Otari and the selected upstream prov
 - **`402` insufficient funds:** the workspace's account has no credit left for a request the deployment pays for. Add funds at the address the error names. On otari.ai the two regions bill separate accounts, so a balance in one does not cover the other.
 - **401/403:** Otari rejected the key used for discovery. Run `/login otari` with a valid replacement key, or set `OTARI_API_KEY` and restart Pi; then confirm workspace access. One possible cause is a stale key saved with `/login otari`, which takes precedence over `OTARI_API_KEY`; run `/logout otari` to fall back to the environment variable. The cached model list stays in place until the key is fixed.
 - **Unknown model:** the selected provider or model is not enabled in your Otari workspace. Enable it in Otari, refresh the provider, or select a different Otari model in Pi.
+- **Cost still looks like an estimate:** the response carried no `usage.cost_usd`. Check that the gateway is recent enough to report inline cost, that the model has a price, and that the stream completed. The extension does not look up a failed or interrupted stream afterwards.
 - **“Otari refused its web search tool: …”:** the gateway rejected the `otari_web_search` declaration, so the request was retried without it and web search is paused until the next model refresh. The quoted reason is the gateway's own: configure a search backend (a `web_search_provider` key or `web_search_url`) or enable web search for the workspace in Otari. Set `OTARI_WEB_SEARCH=off` to stop declaring the tool.
 - **“Otari refused its web fetch tool: …”:** the same, for the `otari_web_fetch` declaration. Enable fetch on the deployment (`web_fetch_enabled`) or allow it for the workspace in Otari, or set `OTARI_WEB_FETCH=off` to stop declaring the tool.
 - **“Otari (at …) does not list …”:** that selector is not in the model list Otari returned for the configured URL. Its provider or model was disabled, or the model moved to another provider prefix, as with hosted Otari's retired `mzai:` prefix. Select a current model in `/model`; if the selector comes from `OTARI_MODELS`, update or remove it there.

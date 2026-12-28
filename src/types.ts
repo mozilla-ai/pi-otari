@@ -46,6 +46,7 @@ export interface OtariConfig {
   token?: string;
   discoveryTimeoutMs: number;
   environmentModels: string[];
+  onlyEnvironmentModels?: boolean;
   officialHosted: boolean;
   /** Whether requests may declare Otari's gateway-run web search tool. */
   webSearch: boolean;

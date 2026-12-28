@@ -14,6 +14,7 @@ import {
   rememberPrivateRoutes,
 } from "../src/private-inference.js";
 import {
+  PRIVATE_WEB_SEARCH_GUIDELINE,
   registerWebGuidelines,
   WEB_GUIDELINES_SECTION,
 } from "../src/web-guidelines.js";
@@ -157,31 +158,53 @@ describe("web tool prompt guidelines", () => {
     expect(sections()).toEqual({});
   });
 
-  it.each([
-    { provider: "openai", id: "test-model" },
-    { provider: "otari", id: "tinfoil:test-model" },
-  ])("does not guide models without gateway tools: $provider/$id", (model) => {
-    expect(setup().sections(model, { other: "Existing" })).toEqual({
-      other: "Existing",
-    });
+  it("does not guide another provider's models", () => {
+    expect(
+      setup().sections(
+        { provider: "openai", id: "test-model" },
+        { other: "Existing" },
+      ),
+    ).toEqual({ other: "Existing" });
   });
 
-  it("skips private models identified by discovery rather than their name", () => {
-    rememberPrivateRoutes([
-      {
-        id: "private-alias",
-        private: { relay: "/tinfoil", model: "test-model" },
-      } as Parameters<typeof rememberPrivateRoutes>[0][number],
-    ]);
-    try {
-      expect(isPrivateSelection("private-alias")).toBe(true);
-      expect(setup().run({ provider: "otari", id: "private-alias" })).toEqual(
-        [],
-      );
-    } finally {
-      rememberPrivateRoutes([]);
+  it("points a private model at the enclave's search, never at Otari's tools", () => {
+    const model = { provider: "otari", id: "tinfoil:test-model" };
+    // The enclave searches whatever the gateway's own catalog offers.
+    for (const discovered of [true, false]) {
+      expect(setup({ discovered }).run(model)).toEqual([
+        `- ${PRIVATE_WEB_SEARCH_GUIDELINE}`,
+      ]);
     }
+    expect(PRIVATE_WEB_SEARCH_GUIDELINE).not.toMatch(/web_search|web_fetch/);
   });
+
+  it("does not guide a private model when web search is off", () => {
+    const { run } = setup({ config: { webSearch: false, webFetch: true } });
+    expect(run({ provider: "otari", id: "tinfoil:test-model" })).toEqual([]);
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])(
+    "follows discovery on whether a private model searches: %s",
+    (webSearch, count) => {
+      rememberPrivateRoutes([
+        {
+          id: "private-alias",
+          private: { relay: "/tinfoil", model: "test-model", webSearch },
+        } as Parameters<typeof rememberPrivateRoutes>[0][number],
+      ]);
+      try {
+        expect(isPrivateSelection("private-alias")).toBe(true);
+        expect(
+          setup().run({ provider: "otari", id: "private-alias" }),
+        ).toHaveLength(count);
+      } finally {
+        rememberPrivateRoutes([]);
+      }
+    },
+  );
 
   it("does not guide a session without a selected model", () => {
     expect(setup().sections(null, { other: "Existing" })).toEqual({
