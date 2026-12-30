@@ -16,6 +16,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  webSearchPiiFilter: true,
 };
 
 function harness(
@@ -154,6 +155,24 @@ describe("lifecycle UI", () => {
     expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
       "pi-otari",
       "Otari → tinfoil:gpt-oss-120b · TEE",
+    );
+  });
+
+  it("names the enclave's web search for a private model that searches", async () => {
+    const { handlers } = harness({
+      config,
+      models: [],
+      diagnostics: [],
+      discoverySource: "none",
+    });
+    const ctx = context();
+    await handlers.get("model_select")?.(
+      { model: { provider: "otari", id: "tinfoil:gpt-oss-120b" } },
+      ctx,
+    );
+    expect(ctx.ui.setStatus).toHaveBeenLastCalledWith(
+      "pi-otari",
+      "Otari → tinfoil:gpt-oss-120b · TEE · web search",
     );
   });
 

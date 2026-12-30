@@ -20,6 +20,7 @@ const config: OtariConfig = {
   officialHosted: true,
   webSearch: true,
   webFetch: true,
+  webSearchPiiFilter: true,
 };
 
 const json = (status: number, body: unknown): Response =>

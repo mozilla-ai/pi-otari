@@ -7,7 +7,12 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai/compat";
-import { privateRouteFor, sharedPrivateChannel } from "./private-inference.js";
+import {
+  type PrivateWebSearch,
+  privateRouteFor,
+  sharedPrivateChannel,
+  withPrivateWebSearch,
+} from "./private-inference.js";
 import { observeServedResponses } from "./served-response.js";
 import {
   type Catalog,
@@ -171,7 +176,8 @@ export type OtariDelegateStream = (
  * A `tinfoil:` model is sent to Otari's Tinfoil relay instead, with the
  * bare model name and through `privateFetch`, which encrypts the body for an
  * attested enclave. Gateway tools are not declared on it: Otari cannot run a
- * tool for a request it cannot read.
+ * tool for a request it cannot read. `privateWebSearch`, when given, turns on
+ * the enclave's own web search instead, for a model it serves.
  *
  * Every request's response is also read for what the host's client drops:
  * Otari's settled cost, which replaces the catalog estimate on the finished
@@ -182,6 +188,7 @@ export function createStreamOtari(
   delegate: OtariDelegateStream,
   wrapFetch?: (inner: typeof fetch) => typeof fetch,
   privateFetch: (relayUrl: string) => typeof fetch = sharedPrivateFetch,
+  privateWebSearch?: PrivateWebSearch,
 ) {
   return function streamOtari(
     model: Model<Api>,
@@ -202,7 +209,16 @@ export function createStreamOtari(
     // no cost to read.
     let settledCost: number | undefined;
     const streamOptions: SimpleStreamOptions | undefined = route
-      ? { ...clamped, fetch: privateFetch(route.relayUrl) }
+      ? {
+          ...clamped,
+          fetch:
+            privateWebSearch && route.webSearch
+              ? withPrivateWebSearch(
+                  privateFetch(route.relayUrl),
+                  privateWebSearch,
+                )
+              : privateFetch(route.relayUrl),
+        }
       : {
           ...clamped,
           fetch: observeServedResponses(

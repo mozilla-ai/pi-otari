@@ -133,6 +133,8 @@ export function registerOtariProvider(
       core.catalog,
       ompOpenAICompletions,
       core.wrapFetch,
+      undefined,
+      core.privateWebSearch,
     ) as unknown as NonNullable<ProviderConfig["streamSimple"]>,
     oauth: {
       name: "Otari",

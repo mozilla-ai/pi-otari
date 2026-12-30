@@ -212,6 +212,7 @@ function parsePrivateOfferings(
           protocol: offering.protocol,
           relay: offering.relay,
           model: offering.model,
+          webSearch: isChatKind(item.type),
         },
       },
     ];
@@ -230,6 +231,11 @@ const NOT_CHAT_TYPES = new Set([
   "transcription",
   "other",
 ]);
+
+/** Whether a model of `kind` is a chat model, taking one of no stated kind to be. */
+function isChatKind(kind: unknown): boolean {
+  return typeof kind !== "string" || kind.trim().toLowerCase() === "chat";
+}
 
 /** Whether a model of `kind`, or of no stated kind, can serve a chat request. */
 function servesChat(kind: unknown): boolean {
